@@ -1,0 +1,6 @@
+node_modules/
+.env
+admin-password.txt
+supabase/.temp/
+supabase/.branches/
+.claude/

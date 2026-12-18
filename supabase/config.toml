@@ -1,0 +1,6 @@
+project_id = "night-library"
+
+[functions.nl-api]
+# Оқырман тіркелмейді, сондықтан функция JWT талап етпейді.
+# Қызметкерлерді функцияның өзі token арқылы тексереді.
+verify_jwt = false
