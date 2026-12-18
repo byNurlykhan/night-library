@@ -55,7 +55,7 @@
     tickTimer();
     NL.every(1000, tickTimer);
     return h('div', { class: 'card soft-card closed-card' },
-      h('div', { class: 'closed-icon' }, icon('moon', 26)),
+      h('div', { class: 'closed-icon' }, icon('lamp', 26)),
       h('div', { class: 'stack-s' },
         h('h3', { class: 'card-title' }, t('closed.title')),
         a.reason === 'holiday' || a.reason === 'closedToday' ? h('p', { class: 'muted' }, t('closed.reason.' + a.reason)) : null,
@@ -162,7 +162,7 @@
 
     const main = st.open
       ? h('div', { class: 'card hero-card' },
-        h('div', { class: 'hero-art', html: '<svg viewBox="0 0 120 90" width="120" height="90"><circle cx="86" cy="26" r="20" fill="#fff" opacity=".9"/><circle cx="94" cy="20" r="17" fill="var(--hero-bg)"/><rect x="14" y="52" width="70" height="12" rx="4" fill="#fff" opacity=".95"/><rect x="20" y="40" width="58" height="12" rx="4" fill="#fff" opacity=".7"/><rect x="10" y="64" width="78" height="14" rx="5" fill="#fff"/></svg>' }),
+        h('div', { class: 'hero-art', html: '<svg viewBox="0 0 120 90" width="120" height="90"><path d="M88 10l2.6 6.4 6.4 2.6-6.4 2.6L88 28l-2.6-6.4-6.4-2.6 6.4-2.6z" fill="#fff" opacity=".9"/><circle cx="104" cy="32" r="2.4" fill="#fff" opacity=".8"/><rect x="14" y="52" width="70" height="12" rx="4" fill="#fff" opacity=".95"/><rect x="20" y="40" width="58" height="12" rx="4" fill="#fff" opacity=".7"/><rect x="10" y="64" width="78" height="14" rx="5" fill="#fff"/></svg>' }),
         h('h3', { class: 'card-title' }, t('home.newTitle')),
         h('p', { class: 'muted' }, t('home.newText', { max: (API.lastStatus || {}).maxItems || 5 })),
         h('a', { class: 'btn primary', href: '#/new' }, icon('plus', 20), t('home.newBtn')))
@@ -508,7 +508,7 @@
     }
     return {
       title: t('notifs.title'), back: '/', kind: 'reader', navKey: '/notifications',
-      node: h('div', { class: 'page stack' }, r.items.length ? h('div', { class: 'card list-card' }, r.items.map(notifRow)) : NL.empty('notifs.empty', 'moon'))
+      node: h('div', { class: 'page stack' }, r.items.length ? h('div', { class: 'card list-card' }, r.items.map(notifRow)) : NL.empty('notifs.empty', 'night'))
     };
   });
   function notifRow(n, staff) {

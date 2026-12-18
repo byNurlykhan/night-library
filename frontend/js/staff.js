@@ -124,7 +124,7 @@
       NL.setUnread(nf.unread);
       side = h('div', { class: 'stack' },
         h('div', { class: 'card pad stack-s' },
-          h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, icon('moon', 20), t('tonight.title')), h('a', { class: 'link-btn', href: '#/staff/tonight' }, t('common.all'))),
+          h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, icon('lamp', 20), t('tonight.title')), h('a', { class: 'link-btn', href: '#/staff/tonight' }, t('common.all'))),
           tn.orders.length ? tn.orders.slice(0, 6).map(o => h('a', { class: 'tonight-mini press', href: '#/staff/order/' + encodeURIComponent(o.id) },
             h('b', { class: 'time' }, hmText(o.visitTime)), h('span', null, o.readerName), NL.statusBadge(o.status)))
             : h('p', { class: 'muted small' }, t('tonight.empty'))),
@@ -139,7 +139,7 @@
       h('div', { class: 'count-grid' },
         countCard('count.fresh', d.counts.fresh, 'sparkle', 'blue', () => setFilter('new')),
         countCard('count.awaiting', d.counts.awaiting, 'clock', 'lav', () => setFilter('awaiting_choice')),
-        countCard('count.tonight', d.counts.tonight, 'moon', 'green', () => NL.go('/staff/tonight')),
+        countCard('count.tonight', d.counts.tonight, 'lamp', 'green', () => NL.go('/staff/tonight')),
         countCard('count.toReturn', d.counts.toReturn, 'rotate', 'sky', () => NL.go('/staff/returns'))),
       h('div', { class: 'two-col' },
         h('div', { class: 'stack' }, search, chipsRow, listBox),
@@ -338,7 +338,7 @@
             h('div', { class: 'row gap wrap' },
               o.status === 'confirmed' ? btn('ready', 'act.ready', 'soft') : null,
               o.status !== 'issued' ? btn('issued', 'act.issued', 'primary') : btn('completed', 'act.completed', 'primary'))));
-      }) : [NL.empty('tonight.empty', 'moon')]));
+      }) : [NL.empty('tonight.empty', 'night')]));
     }
     draw(r.orders);
     return page(t('tonight.title'), '/staff/tonight', h('div', { class: 'page stack' },
@@ -472,7 +472,7 @@
     const r = await API.call('staffNotifications');
     if (r.unread) API.call('staffMarkRead').then(() => NL.setUnread(0)).catch(() => { /* - */ });
     return page(t('notifs.title'), '/staff', h('div', { class: 'page stack' },
-      r.items.length ? h('div', { class: 'card list-card' }, r.items.map(n => NL.notifRow(n, true))) : NL.empty('notifs.empty', 'moon')));
+      r.items.length ? h('div', { class: 'card list-card' }, r.items.map(n => NL.notifRow(n, true))) : NL.empty('notifs.empty', 'night')));
   });
 
   /* ---------- Пайдаланушылар (әкімші) ---------- */
@@ -566,7 +566,7 @@
       } },
       h('div', { class: 'settings-grid' },
         group('set.g.accept', 'clock', h('div', { class: 'grid2' }, fld('acceptStart'), fld('acceptEnd')), fld('warnBeforeCloseMin', true), fld('maxItems'), fld('orderPrefix', true)),
-        group('set.g.night', 'moon', h('div', { class: 'grid2' }, fld('nightStart'), fld('nightEnd')), h('div', { class: 'grid2' }, fld('slotMinutes'), fld('bookingDaysAhead')), fld('autoReturnDelayMin', true)),
+        group('set.g.night', 'lamp', h('div', { class: 'grid2' }, fld('nightStart'), fld('nightEnd')), h('div', { class: 'grid2' }, fld('slotMinutes'), fld('bookingDaysAhead')), fld('autoReturnDelayMin', true)),
         group('set.g.days', 'calendar', h('span', { class: 'field-label' }, t('set.weekendDays')), weekend,
           field('set.holidays', F.holidays, 'set.holidaysHint'),
           h('div', { class: 'row gap' }, holidayPick, h('button', { type: 'button', class: 'btn soft sm', onclick: () => {

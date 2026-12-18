@@ -90,7 +90,7 @@
     if (page.home) {
       top.replaceChildren(
         h('a', { class: 'brand', href: page.kind === 'staff' ? '#/staff' : '#/' },
-          h('span', { class: 'brand-mark', html: '<svg viewBox="0 0 32 32" width="34" height="34"><rect width="32" height="32" rx="10" fill="#4A86F7"/><path d="M19.5 7.5a8.5 8.5 0 1 0 5 14.6 7 7 0 0 1-5-14.6z" fill="#fff"/><circle cx="23.5" cy="9.5" r="1.3" fill="#fff"/></svg>' }),
+          h('span', { class: 'brand-mark', html: '<svg viewBox="0 0 64 64" width="34" height="34"><rect width="64" height="64" rx="19" fill="#4A86F7"/><path d="M31 25c-5.5-3.6-12.5-4.6-19-3.6v26.2c6.5-1 13.5 0 19 3.6z" fill="#fff" opacity=".93"/><path d="M33 25c5.5-3.6 12.5-4.6 19-3.6v26.2c-6.5-1-13.5 0-19 3.6z" fill="#fff"/><path d="M16 28.4c3.8-.3 7.6.3 11 1.8M16 33.6c3.8-.3 7.6.3 11 1.8M16 38.8c3.8-.3 7.6.3 11 1.8M37 30.2c3.4-1.5 7.2-2.1 11-1.8M37 35.4c3.4-1.5 7.2-2.1 11-1.8M37 40.6c3.4-1.5 7.2-2.1 11-1.8" stroke="#4A86F7" stroke-opacity=".35" stroke-width="1.6" stroke-linecap="round" fill="none"/><path d="M45 8.5l1.4 3.6 3.6 1.4-3.6 1.4L45 18.5l-1.4-3.6-3.6-1.4 3.6-1.4z" fill="#fff"/><circle cx="53" cy="16.5" r="1.4" fill="#fff" opacity=".85"/></svg>' }),
           h('span', { class: 'brand-text' }, h('b', null, t('app.name')), h('small', null, page.kind === 'staff' ? t('staff.panel') : t('app.org')))),
         h('div', { class: 'top-right' }, langSwitch(), page.kind === 'staff' && !NL.isStaff() ? null : bell()));
     } else {
@@ -106,7 +106,7 @@
   function drawNav(page) {
     if (page.bare || page.nav === false) { nav.hidden = true; document.body.classList.remove('has-nav'); return; }
     const items = page.kind === 'staff'
-      ? [['/staff', 'grid', 'nav.dashboard'], ['/staff/tonight', 'moon', 'nav.tonight'], ['/staff/returns', 'rotate', 'nav.returns'],
+      ? [['/staff', 'grid', 'nav.dashboard'], ['/staff/tonight', 'lamp', 'nav.tonight'], ['/staff/returns', 'rotate', 'nav.returns'],
         ['/staff/catalog', 'library', 'nav.catalog'], ['/staff/log', 'file', 'nav.log']]
       : [['/', 'home', 'nav.home'], ['/orders', 'list', 'nav.orders'], ['/notifications', 'bell', 'nav.notifications'], ['/profile', 'user', 'nav.profile']];
     if (page.kind === 'staff' && !NL.isStaff()) { nav.hidden = true; document.body.classList.remove('has-nav'); return; }

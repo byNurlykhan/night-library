@@ -83,6 +83,7 @@
     pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+    lamp: '<path d="m14 5-3 3 2 7 8-8-7-2Z"/><path d="m14 5-3 3-3-3 3-3Z"/><path d="M9.5 6.5 4 12l3 6"/><path d="M3 22v-2a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2H3Z"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
     monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
@@ -196,8 +197,8 @@
 
   /* ---------- Бос күй: жұмсақ иллюстрация мен бір сөйлем ---------- */
   function empty(textKey, art) {
-    const svg = art === 'moon'
-      ? '<svg viewBox="0 0 160 120" width="160" height="120"><circle cx="118" cy="30" r="40" fill="var(--blob)" opacity=".5"/><path d="M70 22a34 34 0 1 0 40 46A28 28 0 0 1 70 22z" fill="var(--soft-blue)"/><circle cx="34" cy="28" r="3" fill="var(--accent)" opacity=".5"/><circle cx="128" cy="86" r="2.5" fill="var(--accent)" opacity=".4"/><circle cx="22" cy="80" r="2" fill="var(--accent)" opacity=".35"/></svg>'
+    const svg = art === 'night'
+      ? '<svg viewBox="0 0 160 120" width="160" height="120"><circle cx="80" cy="58" r="46" fill="var(--blob)" opacity=".5"/><path d="M78 50c-9-6-21-7.6-32-6v42c11-1.6 23 0 32 6z" fill="var(--soft-blue)"/><path d="M82 50c9-6 21-7.6 32-6v42c-11-1.6-23 0-32 6z" fill="var(--soft-lav)"/><path d="M112 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="var(--accent)" opacity=".5"/><circle cx="38" cy="30" r="2.5" fill="var(--accent)" opacity=".4"/><circle cx="130" cy="60" r="2" fill="var(--accent)" opacity=".35"/></svg>'
       : '<svg viewBox="0 0 160 120" width="160" height="120"><ellipse cx="80" cy="104" rx="56" ry="8" fill="var(--soft-blue)"/><rect x="40" y="58" width="80" height="16" rx="5" fill="var(--soft-lav)"/><rect x="48" y="42" width="66" height="16" rx="5" fill="var(--soft-blue)"/><rect x="44" y="74" width="74" height="22" rx="6" fill="var(--soft-green)"/><path d="M98 20c10 4 14 14 8 22-10-2-16-12-8-22z" fill="var(--accent)" opacity=".35"/></svg>';
     return h('div', { class: 'empty' }, h('div', { class: 'empty-art', html: svg }), h('p', null, t(textKey)));
   }
