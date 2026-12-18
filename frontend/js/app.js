@@ -147,7 +147,11 @@
   const LATER_MS = 7 * 24 * 3600 * 1000;
   let installCard = null;
 
-  function canOfferInstall() { return !isStandalone() && !Store.get('installed', false) && (deferredPrompt || isIOS()); }
+  const UA = navigator.userAgent;
+  const isAndroid = () => /android/i.test(UA);
+  /* Telegram, Instagram, WhatsApp т.б. ішіндегі браузер орнатуды қолдамайды */
+  const isInApp = () => /FBAN|FBAV|Instagram|Telegram|WhatsApp|Line\/|MicroMessenger|; wv\)/i.test(UA);
+  function canOfferInstall() { return !isStandalone() && !Store.get('installed', false) && (deferredPrompt || isIOS() || isAndroid()); }
   function drawInstallCard() {
     if (installCard) { installCard.remove(); installCard = null; }
     if (!canOfferInstall() || NL.isStaffPage()) return;
@@ -168,6 +172,14 @@
     c.classList.remove('show'); setTimeout(() => c.remove(), 250);
   }
   function later() { Store.set('installLater', Date.now()); hideInstallCard(); }
+  function helpSheet(titleKey, steps, textKey) {
+    NL.sheet(h('div', { class: 'stack center-text' },
+      h('img', { src: 'icons/icon-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
+      h('h3', { class: 'sheet-title' }, t(titleKey)),
+      steps.length ? h('div', { class: 'ios-steps' }, ...steps.map(([ic, key]) =>
+        h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon(ic, 26)), h('span', null, t(key))))) : null,
+      textKey ? h('p', { class: 'muted small' }, t(textKey)) : null));
+  }
   function iosHelp() {
     NL.sheet(h('div', { class: 'stack center-text' },
       h('img', { src: 'icons/icon-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
@@ -186,8 +198,11 @@
       try { const r = await p.userChoice; if (r.outcome === 'accepted') { Store.set('installed', true); hideInstallCard(); } } catch (e) { /* - */ }
       return;
     }
-    if (isIOS()) { hideInstallCard(); iosHelp(); return; }
-    NL.toast(t('pwa.unavailable'));
+    hideInstallCard();
+    if (isInApp()) { helpSheet('pwa.inAppTitle', [['more', 'pwa.inAppStep1'], ['globe', 'pwa.inAppStep2']], null); return; }
+    if (isIOS()) { iosHelp(); return; }
+    if (isAndroid()) { helpSheet('pwa.androidTitle', [['more', 'pwa.androidStep1'], ['download', 'pwa.androidStep2']], null); return; }
+    helpSheet('pwa.desktopTitle', [], 'pwa.desktopText');
   };
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; setTimeout(drawInstallCard, 1200); });
   window.addEventListener('appinstalled', () => { Store.set('installed', true); hideInstallCard(); });
@@ -202,7 +217,7 @@
     try { await API.status(); } catch (e) { /* бет өзі қате көрсетеді */ }
     render();
     poll();
-    if (isIOS()) setTimeout(drawInstallCard, 1500);
+    if (isIOS() || isAndroid()) setTimeout(drawInstallCard, 2500);
   }
   NL.boot = boot;
 })();

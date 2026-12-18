@@ -138,6 +138,14 @@ window.NL_DICT = {
     'pwa.iosText': 'Төмендегі Бөлісу белгішесін басыңыз, сосын Басты экранға қосу дегенді таңдаңыз.',
     'pwa.already': 'Платформа орнатылып қойған',
     'pwa.unavailable': 'Бұл браузер орнатуды қолдамайды. Chrome не Safari арқылы ашып көріңіз.',
+    'pwa.inAppTitle': 'Браузерде ашыңыз',
+    'pwa.inAppStep1': 'Жоғарғы бұрыштағы мәзірді басыңыз',
+    'pwa.inAppStep2': '«Браузерде ашу» дегенді таңдаңыз (Chrome не Safari), сосын сол жерден орнатыңыз',
+    'pwa.androidTitle': 'Телефонға орнату',
+    'pwa.androidStep1': 'Chrome-ның жоғарғы оң жақтағы ⋮ мәзірін ашыңыз',
+    'pwa.androidStep2': '«Қолданбаны орнату» не «Басты экранға қосу» дегенді таңдаңыз',
+    'pwa.desktopTitle': 'Компьютерге орнату',
+    'pwa.desktopText': 'Chrome не Edge браузерінде мекенжай жолының оң жағындағы орнату белгішесін басыңыз. Телефонда сайтты Chrome (Android) не Safari (iPhone) арқылы ашыңыз.',
 
 
     'login.title': 'Кіру', 'login.heading': 'Қызметкерлерге арналған кіру', 'login.lead': 'Кітапханашы не әкімші логині мен құпиясөзі.',
@@ -397,6 +405,14 @@ window.NL_DICT = {
     'pwa.iosText': 'Нажмите значок «Поделиться» внизу, затем выберите «На экран Домой».',
     'pwa.already': 'Платформа уже установлена',
     'pwa.unavailable': 'Этот браузер не поддерживает установку. Попробуйте Chrome или Safari.',
+    'pwa.inAppTitle': 'Откройте в браузере',
+    'pwa.inAppStep1': 'Нажмите меню в верхнем углу',
+    'pwa.inAppStep2': 'Выберите «Открыть в браузере» (Chrome или Safari) и установите оттуда',
+    'pwa.androidTitle': 'Установка на телефон',
+    'pwa.androidStep1': 'Откройте меню ⋮ в правом верхнем углу Chrome',
+    'pwa.androidStep2': 'Выберите «Установить приложение» или «Добавить на главный экран»',
+    'pwa.desktopTitle': 'Установка на компьютер',
+    'pwa.desktopText': 'В Chrome или Edge нажмите значок установки справа в адресной строке. На телефоне откройте сайт в Chrome (Android) или Safari (iPhone).',
 
 
     'login.title': 'Вход', 'login.heading': 'Вход для сотрудников', 'login.lead': 'Логин и пароль библиотекаря или администратора.',
@@ -654,6 +670,14 @@ window.NL_DICT = {
     'pwa.iosText': 'Tap the Share icon below, then choose Add to Home Screen.',
     'pwa.already': 'The platform is already installed',
     'pwa.unavailable': 'This browser cannot install apps. Try Chrome or Safari.',
+    'pwa.inAppTitle': 'Open in your browser',
+    'pwa.inAppStep1': 'Tap the menu in the top corner',
+    'pwa.inAppStep2': 'Choose “Open in browser” (Chrome or Safari) and install from there',
+    'pwa.androidTitle': 'Install on your phone',
+    'pwa.androidStep1': 'Open the ⋮ menu in the top right of Chrome',
+    'pwa.androidStep2': 'Choose “Install app” or “Add to Home screen”',
+    'pwa.desktopTitle': 'Install on your computer',
+    'pwa.desktopText': 'In Chrome or Edge, click the install icon on the right of the address bar. On a phone, open the site in Chrome (Android) or Safari (iPhone).',
 
 
     'login.title': 'Sign in', 'login.heading': 'Staff sign-in', 'login.lead': 'Librarian or administrator login and password.',
