@@ -142,7 +142,7 @@
       acceptInfo,
       d.counts.overdue ? h('a', { class: 'warn-banner press', href: '#/staff/returns' }, icon('alert', 20), h('span', { class: 'grow' }, t('hand.overdueBanner', { n: d.counts.overdue })), icon('arrowRight', 18)) : null,
       h('div', { class: 'count-grid' },
-        countCard('count.fresh', d.counts.fresh, 'sparkle', 'blue', () => setFilter('new')),
+        countCard('count.fresh', d.counts.fresh, 'plus', 'blue', () => setFilter('new')),
         countCard('count.awaiting', d.counts.awaiting, 'clock', 'lav', () => setFilter('awaiting_choice')),
         countCard('count.tonight', d.counts.tonight, 'lamp', 'green', () => NL.go('/staff/tonight')),
         countCard('count.toReturn', d.counts.toReturn, 'rotate', 'sky', () => NL.go('/staff/returns'))),

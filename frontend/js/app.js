@@ -9,7 +9,7 @@
     const th = Store.get('theme', 'auto');
     document.documentElement.dataset.theme = th;
     const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-    document.querySelector('meta[name=theme-color]').setAttribute('content', dark ? '#0F1420' : '#DCE7FD');
+    document.querySelector('meta[name=theme-color]').setAttribute('content', dark ? '#0F1420' : '#F5F7FB');
   }
   NL.setTheme = th => { Store.set('theme', th); applyTheme(); };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);

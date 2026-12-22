@@ -169,11 +169,14 @@
 
     const main = st.open
       ? h('div', { class: 'card hero-card' },
-        h('div', { class: 'hero-art', html: '<svg viewBox="0 0 120 90" width="120" height="90"><path d="M88 10l2.6 6.4 6.4 2.6-6.4 2.6L88 28l-2.6-6.4-6.4-2.6 6.4-2.6z" fill="#fff" opacity=".9"/><circle cx="104" cy="32" r="2.4" fill="#fff" opacity=".8"/><rect x="14" y="52" width="70" height="12" rx="4" fill="#fff" opacity=".95"/><rect x="20" y="40" width="58" height="12" rx="4" fill="#fff" opacity=".7"/><rect x="10" y="64" width="78" height="14" rx="5" fill="#fff"/></svg>' }),
         h('h3', { class: 'card-title' }, t('home.newTitle')),
         h('p', { class: 'muted' }, t('home.newText', { max: (API.lastStatus || {}).maxItems || 5 })),
         h('a', { class: 'btn primary', href: '#/new' }, icon('plus', 20), t('home.newBtn')))
       : closedCard();
+
+    const human = h('div', { class: 'card pad stack-s human-card' },
+      h('h3', { class: 'card-title' }, t('home.humanTitle')),
+      h('p', null, t('home.humanText')));
 
     const steps = h('div', { class: 'card pad' },
       h('h3', { class: 'card-title' }, t('how.title')),
@@ -184,7 +187,7 @@
       node: h('div', { class: 'page stack' },
         h('div', { class: 'row' }, pill),
         h('h1', { class: 'greet' }, t('home.greet1'), h('br'), h('span', { class: 'greet-2' }, t('home.greet2'))),
-        warnBanner(), banner, chips, main, steps)
+        warnBanner(), banner, chips, main, human, steps)
     };
   });
 
@@ -277,7 +280,8 @@
     addBtn,
     submit);
 
-    page.node = h('div', { class: 'page stack' }, warnBanner(), h('p', { class: 'muted' }, t('new.lead')), form);
+    page.node = h('div', { class: 'page stack' }, warnBanner(), h('div', { class: 'card pad stack-s note-card' }, h('h3', { class: 'card-title' }, t('new.catalogTitle')), h('p', null, t('new.catalogText'))),
+      h('p', { class: 'muted' }, t('new.lead')), form);
     return page;
   });
 

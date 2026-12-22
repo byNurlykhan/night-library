@@ -111,7 +111,6 @@
     addSquare: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/>',
     trash: '<path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
     shuffle: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
-    sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
     key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>'
   };
   function icon(name, size) {
@@ -206,12 +205,9 @@
     });
   }
 
-  /* ---------- Бос күй: жұмсақ иллюстрация мен бір сөйлем ---------- */
-  function empty(textKey, art) {
-    const svg = art === 'night'
-      ? '<svg viewBox="0 0 160 120" width="160" height="120"><circle cx="80" cy="58" r="46" fill="var(--blob)" opacity=".5"/><path d="M78 50c-9-6-21-7.6-32-6v42c11-1.6 23 0 32 6z" fill="var(--soft-blue)"/><path d="M82 50c9-6 21-7.6 32-6v42c-11-1.6-23 0-32 6z" fill="var(--soft-lav)"/><path d="M112 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="var(--accent)" opacity=".5"/><circle cx="38" cy="30" r="2.5" fill="var(--accent)" opacity=".4"/><circle cx="130" cy="60" r="2" fill="var(--accent)" opacity=".35"/></svg>'
-      : '<svg viewBox="0 0 160 120" width="160" height="120"><ellipse cx="80" cy="104" rx="56" ry="8" fill="var(--soft-blue)"/><rect x="40" y="58" width="80" height="16" rx="5" fill="var(--soft-lav)"/><rect x="48" y="42" width="66" height="16" rx="5" fill="var(--soft-blue)"/><rect x="44" y="74" width="74" height="22" rx="6" fill="var(--soft-green)"/><path d="M98 20c10 4 14 14 8 22-10-2-16-12-8-22z" fill="var(--accent)" opacity=".35"/></svg>';
-    return h('div', { class: 'empty' }, h('div', { class: 'empty-art', html: svg }), h('p', null, t(textKey)));
+  /* ---------- Бос күй: белгі мен бір сөйлем ---------- */
+  function empty(textKey) {
+    return h('div', { class: 'empty' }, h('div', { class: 'empty-art' }, icon('book', 28)), h('p', null, t(textKey)));
   }
   function spinner() { return h('div', { class: 'loading' }, h('span', { class: 'spin' })); }
 
