@@ -182,7 +182,13 @@
     back.appendChild(box);
     document.body.appendChild(back);
     requestAnimationFrame(() => back.classList.add('show'));
-    const close = () => { back.classList.remove('show'); setTimeout(() => back.remove(), 250); if (opts.onClose) opts.onClose(); };
+    let closed = false;
+    const close = () => {
+      if (closed) return; closed = true;
+      window.removeEventListener('hashchange', close);
+      back.classList.remove('show'); setTimeout(() => back.remove(), 250); if (opts.onClose) opts.onClose(); };
+    /* «Артқа» басылса, терезе басқа беттің үстінде қалмауы керек */
+    window.addEventListener('hashchange', close);
     back.addEventListener('click', e => { if (e.target === back && !opts.sticky) close(); });
     return close;
   }

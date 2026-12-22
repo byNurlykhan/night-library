@@ -139,6 +139,7 @@
     return page(t('staff.panel'), '/staff', h('div', { class: 'page wide stack' },
       userRow,
       acceptInfo,
+      d.counts.overdue ? h('a', { class: 'warn-banner press', href: '#/staff/returns' }, icon('alert', 20), h('span', { class: 'grow' }, t('hand.overdueBanner', { n: d.counts.overdue })), icon('arrowRight', 18)) : null,
       h('div', { class: 'count-grid' },
         countCard('count.fresh', d.counts.fresh, 'sparkle', 'blue', () => setFilter('new')),
         countCard('count.awaiting', d.counts.awaiting, 'clock', 'lav', () => setFilter('awaiting_choice')),
@@ -176,7 +177,7 @@
           h('span', { class: 'muted small' }, [q.author, q.year, t('booklang.' + q.language), q.subject, q.isbn ? 'ISBN ' + q.isbn : ''].filter(Boolean).join(' · ')),
           q.comment ? h('span', { class: 'small' }, '“' + q.comment + '”') : null)));
 
-      const actions = h('div', { class: 'card pad stack-s' }, h('h3', { class: 'card-title' }, t('staff.actions')), h('div', { class: 'row gap wrap' }, actionButtons()));
+      const actions = o.status === 'issued' ? null : h('div', { class: 'card pad stack-s' }, h('h3', { class: 'card-title' }, t('staff.actions')), h('div', { class: 'row gap wrap' }, actionButtons()));
 
       const history = h('details', { class: 'card pad details' },
         h('summary', null, t('staff.history'), h('span', { class: 'muted' }, ' · ' + o.history.length)),
@@ -186,8 +187,36 @@
 
       const right = editable ? builder() : selectedView();
       root.replaceChildren(h('div', { class: 'two-col order-cols' },
-        h('div', { class: 'stack' }, info, actions, reqs, history),
+        h('div', { class: 'stack' }, handover(), info, actions, reqs, history),
         h('div', { class: 'stack' }, right)));
+    }
+
+    /* Беру және қайтару: QR оқылған сәтте беттің ең жоғарғы жағында тұрады */
+    function handover() {
+      const books = o.offers.filter(f => f.selected), left = books.filter(f => !f.returned);
+      const give = o.status === 'ready' || o.status === 'confirmed';
+      if (!books.length || !(give || o.status === 'issued' || (o.status === 'completed' && o.returnedAt))) return null;
+      const send = async (action, data, okKey) => {
+        try { o = await API.call(action, Object.assign({ orderId: o.id }, data)); NL.toast(t(okKey), 'ok'); draw(); } catch (e) { NL.toastErr(e); }
+      };
+      const row = f => h('div', { class: 'return-row' + (f.returned ? ' done' : '') },
+        h('div', { class: 'draft-main' }, h('b', null, f.title), h('span', { class: 'muted small' }, bookLine(f))),
+        o.status === 'issued' && !f.returned && left.length > 1
+          ? h('button', { class: 'btn sm soft', onclick: () => send('returnItems', { offerIds: [f.id] }, 'hand.itemBack') }, icon('check', 16), t('hand.back')) : null,
+        f.returned ? h('span', { class: 'tag tag-found' }, icon('check', 12), t('hand.isBack')) : null);
+      const titleKey = give ? 'hand.giveTitle' : o.status === 'issued' ? 'hand.backTitle' : 'hand.doneTitle';
+      return h('div', { class: 'card pad stack-s' },
+        h('div', { class: 'row between wrap gap-s' }, h('h3', { class: 'card-title' }, icon(give ? 'book' : o.status === 'issued' ? 'rotate' : 'check', 20), t(titleKey)),
+          o.overdue ? h('span', { class: 'tag tag-late' }, icon('alert', 12), t('hand.overdue')) : null),
+        h('p', null, h('b', null, o.readerName || '—'), h('span', { class: 'muted' }, ' · ' + t('staff.ticketN', { n: o.ticket }))),
+        give ? h('p', { class: 'muted small' }, t('hand.giveHint')) : NL.handTimes(o),
+        h('div', null, books.map(row)),
+        give ? h('button', { class: 'btn primary wide', onclick: () => send('transition', { to: 'issued' }, 'hand.given') }, icon('check', 20), t('hand.give', { n: books.length })) : null,
+        o.status === 'issued' ? h('button', { class: 'btn primary wide', onclick: async () => {
+          if (!await NL.confirmSheet(t(left.length > 1 ? 'hand.allAsk' : 'hand.oneAsk', { n: left.length }), t('hand.allAskText'), t('hand.yes'))) return;
+          send('returnItems', {}, 'hand.allBack');
+        } }, icon('check', 20), t(left.length > 1 ? 'hand.all' : 'hand.last', { n: left.length })) : null,
+        o.status === 'completed' ? h('a', { class: 'btn soft wide', href: '#/staff/scan' }, icon('qr', 20), t('hand.next')) : null);
     }
 
     function kv(k, v) { return h('div', { class: 'kv-row' }, h('span', { class: 'muted' }, t(k)), h('span', null, v)); }
@@ -204,8 +233,6 @@
       } }, t(key));
       if (o.status === 'new') b.push(tr('processing', 'primary', 'act.take'));
       if (o.status === 'confirmed') b.push(tr('ready', 'primary', 'act.ready'));
-      if (o.status === 'ready' || o.status === 'confirmed') b.push(tr('issued', o.status === 'ready' ? 'primary' : 'soft', 'act.issued'));
-      if (o.status === 'issued') b.push(tr('completed', 'primary', 'act.completed'));
       if (o.status === 'confirmed' || o.status === 'ready') b.push(tr('returned_to_shelf', 'soft', 'act.noShow', true));
       if (['new', 'processing', 'awaiting_choice', 'confirmed', 'ready'].indexOf(o.status) >= 0) b.push(tr('cancelled', 'ghost danger-text', 'act.cancel', true));
       if (o.status === 'confirmed' || o.status === 'ready') b.push(h('button', { class: 'btn soft', onclick: printSlip }, icon('printer', 18), t('qr.slip')));
@@ -369,7 +396,8 @@
             h('ul', { class: 'mini-list' }, o.items.map(i => h('li', null, h('span', null, i.title), i.shelf ? h('span', { class: 'shelf' }, i.shelf) : null))),
             h('div', { class: 'row gap wrap' },
               o.status === 'confirmed' ? btn('ready', 'act.ready', 'soft') : null,
-              o.status !== 'issued' ? btn('issued', 'act.issued', 'primary') : btn('completed', 'act.completed', 'primary'))));
+              o.status !== 'issued' ? btn('issued', 'act.issued', 'primary')
+                : h('a', { class: 'btn sm primary', href: '#/staff/order/' + encodeURIComponent(o.id) }, icon('rotate', 16), t('hand.accept')))));
       }) : [NL.empty('tonight.empty', 'night')]));
     }
     draw(r.orders);
@@ -382,6 +410,11 @@
     const g = guard(); if (g) return g;
     const r = await API.call('returnList');
     const box = h('div', { class: 'stack' });
+    const out = r.out.map(o => h('a', { class: 'card pad stack-s press', href: '#/staff/order/' + encodeURIComponent(o.id) },
+      h('div', { class: 'row between wrap gap-s' }, h('b', null, o.readerName || o.id),
+        o.overdue ? h('span', { class: 'tag tag-late' }, icon('alert', 12), t('hand.overdue')) : NL.statusBadge('issued')),
+      h('span', { class: 'muted small' }, [o.id, t('staff.ticketN', { n: o.ticket }), NL.fmtDay(o.visitDate)].join(' · ')),
+      h('ul', { class: 'mini-list' }, o.items.map(i => h('li', null, h('span', null, i.title), i.shelf ? h('span', { class: 'shelf' }, i.shelf) : null)))));
     function draw(groups) {
       box.replaceChildren(...(groups.length ? groups.map(gr => h('div', { class: 'card pad stack-s' },
         h('div', { class: 'row between wrap' }, h('a', { href: '#/staff/order/' + encodeURIComponent(gr.id) }, h('b', null, gr.id)),
@@ -394,7 +427,12 @@
             } }, icon('check', 16), t('returns.mark')))))) : [NL.empty('returns.empty')]));
     }
     draw(r.groups);
-    return page(t('returns.title'), '/staff/returns', h('div', { class: 'page stack' }, h('p', { class: 'muted lead' }, t('returns.lead')), box));
+    return page(t('returns.title'), '/staff/returns', h('div', { class: 'page stack' },
+      h('h3', { class: 'section-title' }, t('returns.outTitle'), h('span', { class: 'muted' }, ' · ' + out.length)),
+      h('p', { class: 'muted small' }, t('returns.outLead')),
+      out.length ? out : h('div', { class: 'card pad' }, h('p', { class: 'muted small' }, t('returns.outEmpty'))),
+      h('h3', { class: 'section-title' }, t('returns.shelfTitle'), h('span', { class: 'muted' }, ' · ' + r.groups.length)),
+      h('p', { class: 'muted small' }, t('returns.lead')), box));
   });
 
   /* ---------- QR сканер ---------- */

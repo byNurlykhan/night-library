@@ -14,7 +14,7 @@ var NL_SCHEMA = {
   Users: ['id', 'login', 'name', 'role', 'salt', 'hash', 'active', 'createdAt'],
   Sessions: ['token', 'userId', 'expiresAt'],
   Orders: ['id', 'ticket', 'lang', 'status', 'createdAt', 'updatedAt', 'workDate', 'readerName',
-    'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note'],
+    'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note', 'issuedAt', 'returnedAt', 'overdueAt'],
   Requests: ['orderId', 'n', 'title', 'author', 'year', 'language', 'subject', 'isbn', 'comment'],
   Offers: ['id', 'orderId', 'n', 'catalogId', 'kind', 'title', 'author', 'year', 'shelf', 'note',
     'selected', 'returned', 'image'],
@@ -65,7 +65,7 @@ var NL_TRANSITIONS = {
 /* Осы әрекеттер ортақ құлыппен (lock) кезекпен орындалады.
    login мұнда жоқ: құпиясөзді тексеру баяу, ол басқалардың жұмысын тоқтатып тұрмауы керек. */
 var NL_WRITE_ACTIONS = ['createOrder', 'readerSelect', 'readerConfirm', 'readerMarkRead', 'logout',
-  'saveOffers', 'transition', 'markReturned', 'staffMarkRead',
+  'saveOffers', 'transition', 'returnItems', 'markReturned', 'staffMarkRead',
   'addUser', 'setUserActive', 'resetPassword', 'changeOwnPassword', 'saveSettings', 'setClosedToday', 'runTick'];
 
 function NLError(code, params) {
@@ -241,23 +241,35 @@ function createCore(host) {
     return hit;
   }
 
+  /* Оқырманның қолындағы, әлі қайтпаған әдебиет */
+  function notBack(o) {
+    return db.read('Offers').filter(function (f) {
+      return f.orderId === o.id && String(f.selected) === '1' && String(f.returned) !== '1';
+    });
+  }
+  function isOverdue(o) {
+    return o.status === 'issued' && !!o.visitDate && now() >= sessionEnd(o.visitDate) + (Number(S.autoReturnDelayMin) || 0) * 60000;
+  }
+
   function orderView(o, staff) {
     var reqs = db.read('Requests').filter(function (r) { return r.orderId === o.id; })
       .sort(function (a, b) { return a.n - b.n; });
     var offers = db.read('Offers').filter(function (r) { return r.orderId === o.id; })
-      .sort(function (a, b) { return a.n - b.n; });
+      .sort(function (a, b) { return a.n - b.n || String(a.title).localeCompare(String(b.title)) || (a.id < b.id ? -1 : 1); });
     var v = {
       id: o.id, status: o.status, createdAt: Number(o.createdAt), updatedAt: Number(o.updatedAt),
       workDate: o.workDate, visitDate: o.visitDate, visitTime: o.visitTime, readerName: o.readerName,
       deferredCount: Number(o.deferredCount || 0), lang: o.lang,
+      issuedAt: Number(o.issuedAt) || 0, returnedAt: Number(o.returnedAt) || 0, overdue: isOverdue(o),
       requests: reqs.map(function (r) {
         return { n: Number(r.n), title: r.title, author: r.author, year: r.year, language: r.language,
           subject: r.subject, isbn: r.isbn, comment: r.comment };
       }),
       offers: offers.map(function (f) {
         var x = { id: f.id, n: Number(f.n), kind: f.kind, title: f.title, author: f.author, year: f.year,
-          shelf: f.shelf, note: f.note, image: f.image || '', selected: f.selected === '1' || f.selected === 1 || f.selected === true };
-        if (staff) { x.catalogId = f.catalogId; x.returned = String(f.returned) === '1'; }
+          shelf: f.shelf, note: f.note, image: f.image || '', selected: f.selected === '1' || f.selected === 1 || f.selected === true,
+          returned: String(f.returned) === '1' };
+        if (staff) x.catalogId = f.catalogId;
         return x;
       })
     };
@@ -486,7 +498,8 @@ function createCore(host) {
         fresh: orders.filter(function (o) { return o.status === 'new'; }).length,
         awaiting: orders.filter(function (o) { return o.status === 'awaiting_choice'; }).length,
         tonight: orders.filter(function (o) { return o.visitDate === tn && ['confirmed', 'ready', 'issued'].indexOf(o.status) >= 0; }).length,
-        toReturn: toReturn
+        toReturn: toReturn,
+        overdue: orders.filter(isOverdue).length
       },
       orders: list,
       accept: acceptState(now()),
@@ -542,11 +555,35 @@ function createCore(host) {
     need(o, 'order_not_found');
     var allowed = NL_TRANSITIONS[d.to];
     need(allowed && allowed.indexOf(o.status) >= 0, 'bad_status');
+    /* Аяқтау — оқырман қолындағының бәрін қайтарды деген сөз */
+    if (d.to === 'completed') return H.returnItems({ orderId: o.id }, ctx);
     if (d.to === 'processing') db.update('Orders', 'id', o.id, { assignedTo: u.name });
+    if (d.to === 'issued') db.update('Orders', 'id', o.id, { issuedAt: now() });
     var note = str(d.note, 500);
     if (note) db.update('Orders', 'id', o.id, { note: note });
     setStatus(o, d.to, 'staff', u.name, 'set_' + d.to, note);
     if (d.to === 'returned_to_shelf') notify('staff', o.id, 'n_return_needed', { orderId: o.id });
+    return H.getOrder({ orderId: o.id }, ctx);
+  };
+
+  /* Оқырман әдебиетті қайтарды. offerIds берілмесе, қолындағының бәрі қайтарылған болып белгіленеді.
+     Соңғысы қайтқанда тапсырыс өзі аяқталады, оқырманға растау хабары барады. */
+  H.returnItems = function (d, ctx) {
+    var u = staffAuth(ctx.token);
+    var o = findOrder(d.orderId);
+    need(o, 'order_not_found');
+    need(o.status === 'issued', 'bad_status');
+    var only = Array.isArray(d.offerIds) ? d.offerIds.map(String) : null;
+    var back = notBack(o).filter(function (f) { return !only || only.indexOf(String(f.id)) >= 0; });
+    need(!only || back.length, 'not_found');
+    back.forEach(function (f) {
+      db.update('Offers', 'id', f.id, { returned: '1' });
+      log('staff', u.name, o.id, 'item_given_back', o.status, o.status, [f.title, f.shelf].filter(Boolean).join(' · '));
+    });
+    if (!notBack(o).length) {
+      db.update('Orders', 'id', o.id, { returnedAt: now() });
+      setStatus(o, 'completed', 'staff', u.name, 'set_completed', '');
+    }
     return H.getOrder({ orderId: o.id }, ctx);
   };
 
@@ -580,7 +617,12 @@ function createCore(host) {
           .map(function (f) { return { offerId: f.id, title: f.title, author: f.author, shelf: f.shelf,
             returned: String(f.returned) === '1' }; }) };
     }).filter(function (g) { return g.items.some(function (i) { return !i.returned; }); });
-    return { groups: groups };
+    /* Оқырманның қолында жүргендер: уақыты өткендері жоғарыда */
+    var out = db.read('Orders').filter(function (o) { return o.status === 'issued'; }).map(function (o) {
+      return { id: o.id, ticket: o.ticket, readerName: o.readerName, visitDate: o.visitDate, issuedAt: Number(o.issuedAt) || 0,
+        overdue: isOverdue(o), items: notBack(o).map(function (f) { return { title: f.title, author: f.author, shelf: f.shelf }; }) };
+    }).sort(function (a, b) { return (b.overdue - a.overdue) || (a.visitDate < b.visitDate ? -1 : a.visitDate > b.visitDate ? 1 : 0); });
+    return { groups: groups, out: out };
   };
 
   H.markReturned = function (d, ctx) {
@@ -729,7 +771,7 @@ function createCore(host) {
 
   /* ---------- Автоматты әрекеттер (pg_cron 5 минут сайын шақырады) ---------- */
   function tick() {
-    var t = now(), L = loc(t), done = { cancelled: 0, deferred: 0, returned: 0 };
+    var t = now(), L = loc(t), done = { cancelled: 0, deferred: 0, returned: 0, overdue: 0 };
     var orders = db.read('Orders');
 
     /* 1. Қабылдау жабылғанда: расталмағанды тоқтату, өңделмегенді келесі жұмыс күніне ауыстыру */
@@ -756,6 +798,14 @@ function createCore(host) {
         setStatus(o, 'returned_to_shelf', 'system', 'system', 'auto_return', '', 'n_auto_return');
         notify('staff', o.id, 'n_return_needed', { orderId: o.id });
         done.returned++;
+      }
+      /* Берілген әдебиет сеанс біткенше қайтпаса, қызметкер мен оқырманға бір рет ескертіледі */
+      if (isOverdue(o) && !o.overdueAt) {
+        db.update('Orders', 'id', o.id, { overdueAt: t });
+        log('system', 'system', o.id, 'overdue', o.status, o.status, '');
+        notify('reader', o.id, 'n_not_returned', { orderId: o.id });
+        notify('staff', o.id, 'n_reader_overdue', { orderId: o.id });
+        done.overdue++;
       }
     });
 

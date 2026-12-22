@@ -76,6 +76,11 @@
     return box;
   };
 
+  /* Қашан алынды, қашан қайтарылды */
+  NL.handTimes = o => h('div', { class: 'meta' },
+    o.issuedAt ? h('span', null, NL.icon('clock', 16), t('hand.issuedAt', { at: NL.fmtDateTime(o.issuedAt) })) : null,
+    o.returnedAt ? h('span', null, NL.icon('check', 16), t('hand.returnedAt', { at: NL.fmtDateTime(o.returnedAt) })) : null);
+
   /* ---------- QR-код ---------- */
   const loaded = {};
   const lib = src => loaded[src] || (loaded[src] = new Promise((res, rej) => {

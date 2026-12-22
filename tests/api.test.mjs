@@ -22,7 +22,7 @@ ok(!!tok, 'login with legacy hash');
 ok((await one('select hash from nl_users')).hash.startsWith('pbkdf2$600000$'), 'hash upgraded to pbkdf2');
 tok = (await call('login', { login: 'admin', password: 'admin12345' })).data?.token; ok(!!tok, 'login with new hash');
 ok((await call('dashboard', {}, 'nope')).error === 'session_expired', 'bad token refused');
-for (const a of ['offerImage', 'staffPush', 'backupNow', 'backupList', 'saveOffers', 'getOrder', 'transition', 'tonight', 'log', 'dashboard'])
+for (const a of ['returnItems', 'offerImage', 'staffPush', 'backupNow', 'backupList', 'saveOffers', 'getOrder', 'transition', 'tonight', 'log', 'dashboard'])
   ok((await call(a, {})).error === 'auth_required', a + ' needs login');
 for (const a of ['catalogSearch', 'catalogImportStart', 'catalogSheet']) ok((await call(a, {}, tok)).error === 'unknown_action', a + ' is gone');
 
@@ -103,6 +103,37 @@ at('2026-12-21T16:01:00'); await sys('__tick'); ps = await flushPush(); ok(ps.le
 at('2026-12-22T17:00:00'); await sys('__backup'); ok(images.size === 0 && (await one('select count(*)::int n from nl_images')).n === 0, 'unused screenshots cleaned');
 
 tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+
+/* --- Беру және қайтару --- */
+at('2026-12-22T11:00:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+const mk = async t => {
+  const id = (await call('createOrder', { ticket: t, items }, '', '3.3.3.3')).data.orderId;
+  await call('saveOffers', { orderId: id, send: true, offers: [1, 2].map(i => ({ n: 1, kind: 'found', catalogId: 'R' + t + i, title: 'Кітап ' + i })) }, tok);
+  const see = async () => (await call('readerOrders', { pairs: [{ orderId: id, ticket: t }] })).data.orders[0];
+  await call('readerConfirm', { orderId: id, ticket: t, name: 'Оқырман', visitDate: '2026-12-22', visitTime: '20:00', selected: (await see()).offers.map(f => f.id) });
+  return { id, see };
+};
+const E = await mk('901'), F = await mk('902');
+await pr(E.id, '901', sub('e1')); await flushPush();
+ok((await call('returnItems', { orderId: E.id }, tok)).error === 'bad_status', 'cannot return before issue');
+at('2026-12-22T20:05:00');
+for (const x of [E, F]) ok((await call('transition', { orderId: x.id, to: 'issued' }, tok)).data?.issuedAt === NOW, 'issued, time saved');
+let rl = (await call('returnList', {}, tok)).data; ok(rl.out.length === 2 && !rl.out[0].overdue && rl.out[0].items.length === 2, 'books on hand are listed');
+await flushPush();
+const e2 = (await E.see()).offers.map(f => f.id);
+ok((await call('returnItems', { orderId: E.id, offerIds: ['nope'] }, tok)).error === 'not_found', 'foreign item refused');
+let er = (await call('returnItems', { orderId: E.id, offerIds: [e2[0]] }, tok)).data; ok(er.status === 'issued' && er.offers.filter(f => f.returned).length === 1, 'one of two returned, order stays open');
+ok((await E.see()).offers.filter(f => f.returned).length === 1 && (await flushPush()).length === 0, 'reader sees what is back');
+at('2026-12-22T22:00:00'); er = (await call('returnItems', { orderId: E.id }, tok)).data;
+ok(er.status === 'completed' && er.returnedAt === NOW && er.offers.every(f => f.returned), 'last book closes the order');
+ok((await flushPush()).filter(p => p.url.endsWith('/e1')).length === 1, 'reader gets a return receipt');
+ok((await call('returnItems', { orderId: E.id }, tok)).error === 'bad_status', 'second scan changes nothing');
+at('2026-12-22T23:29:00'); ok((await sys('__tick')).data.overdue === 0, 'not overdue yet');
+at('2026-12-22T23:31:00'); ok((await sys('__tick')).data.overdue === 1 && (await sys('__tick')).data.overdue === 0, 'overdue warned once');
+tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+ok((await F.see()).overdue && (await call('dashboard', {}, tok)).data.counts.overdue === 1 && (await call('returnList', {}, tok)).data.out[0].overdue, 'overdue is visible');
+ok((await call('transition', { orderId: F.id, to: 'completed' }, tok)).data.offers.every(f => f.returned), 'old button returns everything');
+ok((await one(`select count(*)::int n from nl_log where action = 'item_given_back'`)).n === 4, 'every return is logged');
 
 /* --- Журнал, баптау, пайдаланушылар --- */
 const lg = async f => (await call('log', f, tok)).data;

@@ -3,7 +3,7 @@
  * Сервер (Supabase) сұраныстары кэштелмейді: уақыт пен деректер әрқашан серверден алынады.
  * Жаңа нұсқа жариялағанда VERSION мәнін өзгертіңіз.
  */
-const VERSION = 'nl-v7';
+const VERSION = 'nl-v8';
 const SHELL = [
   './', './index.html', './config.js', './manifest.json', './css/styles.css',
   './js/dict.js', './js/notif-text.js', './js/device.js', './js/vendor/qrcode.js', './js/api.js', './js/ui.js',

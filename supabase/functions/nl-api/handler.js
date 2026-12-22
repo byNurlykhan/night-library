@@ -35,8 +35,8 @@ const IMAGE_MAX = 1_200_000;       // скриннің ең үлкен көле�
 const IMAGE_KEEP = 60 * DAY;       // тапсырыс жабылған соң скрин осынша сақталады
 const PUSH_PER_TARGET = 10;        // бір тапсырысқа не қызметкерге ең көп құрылғы
 /* Телефонға тек әрекет керек хабарлар барады, қалғаны платформа ішінде көрінеді */
-const pushWanted = n => n.audience === 'staff' ? ['n_new_request', 'n_reader_confirmed'].includes(n.key)
-  : n.key !== 'n_status' || ['awaiting_choice', 'ready', 'cancelled', 'returned_to_shelf'].includes(JSON.parse(n.params).to);
+const pushWanted = n => n.audience === 'staff' ? ['n_new_request', 'n_reader_confirmed', 'n_reader_overdue'].includes(n.key)
+  : n.key !== 'n_status' || ['awaiting_choice', 'ready', 'cancelled', 'returned_to_shelf', 'completed'].includes(JSON.parse(n.params).to);
 
 /* Кестелер, триггерлер, қауіпсіздік. Бірнеше рет іске қосуға болады. */
 export function schemaSQL() {
@@ -129,7 +129,7 @@ function plan(action, d, token, now) {
       return { ...staff, Orders: [w, from], Requests: [`"orderId" in (select id from nl_orders where ${w})`, from],
         Offers: [`"orderId" in (select id from nl_orders where ${toShelf})`, []] };
     }
-    case 'getOrder': case 'saveOffers': case 'transition': {
+    case 'getOrder': case 'saveOffers': case 'transition': case 'returnItems': {
       const ids = [digits(d.orderId)].filter(x => x.length >= 5), o = byOrder(ids);
       return { ...staff, ...withHeld(o), Log: [o.sub, [J(ids)]] };
     }
@@ -137,8 +137,10 @@ function plan(action, d, token, now) {
       const w = `"visitDate" >= $1 and status in ('confirmed','ready','issued')`, p = [isoDay(now - 2 * DAY)];
       return { ...staff, Orders: [w, p], Offers: [`"orderId" in (select id from nl_orders where ${w})`, p] };
     }
-    case 'returnList': case 'markReturned':
-      return { ...staff, Orders: [toShelf, []], Offers: [`"orderId" in (select id from nl_orders where ${toShelf})`, []] };
+    case 'returnList': case 'markReturned': {
+      const w = `status = 'issued' or (${toShelf})`;
+      return { ...staff, Orders: [w, []], Offers: [`"orderId" in (select id from nl_orders where ${w})`, []] };
+    }
     case 'staffNotifications': case 'staffMarkRead':
       return { ...staff, Notifications: [`audience = 'staff'`, [], `order by nullif("createdAt", '')::numeric desc limit 300`] };
     case 'log': {

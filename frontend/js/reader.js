@@ -361,14 +361,23 @@
       o.deferredCount > 0 && ['new', 'processing'].indexOf(o.status) >= 0
         ? h('p', { class: 'note' }, icon('info', 16), t('order.deferredNote', { date: NL.fmtDay(o.workDate, true) })) : null));
 
-    nodes.push(h('div', { class: 'card soft-card pad' }, h('p', null, t('order.msg.' + o.status, { end: endText() }))));
+    nodes.push(h('div', { class: 'card soft-card pad' }, h('p', null, t(o.overdue ? 'order.msg.overdue' : 'order.msg.' + o.status, { end: endText() }))));
 
     if (ACTIVE.indexOf(o.status) >= 0) nodes.push(NL.pushCard('reader'));
     if (o.status === 'awaiting_choice') nodes.push(choiceList(o, pair));
     if (['confirmed', 'ready', 'issued'].indexOf(o.status) >= 0) {
-      nodes.push(h('div', { class: 'card pad stack-s center-text' }, h('h3', { class: 'card-title center' }, icon('qr', 20), t('qr.readerTitle')),
-        NL.qrHolder(NL.orderUrl(o.id)), h('p', { class: 'muted small' }, t('qr.readerText'))));
+      const back = o.status === 'issued';
+      nodes.push(h('div', { class: 'card pad stack-s center-text' }, h('h3', { class: 'card-title center' }, icon('qr', 20), t(back ? 'qr.backTitle' : 'qr.readerTitle')),
+        NL.qrHolder(NL.orderUrl(o.id)), h('p', { class: 'muted small' }, t(back ? 'qr.backText' : 'qr.readerText'))));
+      /* Кітапханашы кодты оқып, белгілегенде бет өзі жаңарады */
+      const mark = x => x.status + x.offers.filter(f => f.returned).length;
+      const check = async () => {
+        try { const n = await API.call('readerOrders', { pairs: [pair] }); if (n.orders[0] && mark(n.orders[0]) !== mark(o)) NL.refresh(); } catch (e) { /* - */ }
+      };
+      window.addEventListener('nl:poll', check);
+      NL.onLeave(() => window.removeEventListener('nl:poll', check));
     }
+    if (o.issuedAt) nodes.push(h('div', { class: 'card pad stack-s' }, h('h3', { class: 'card-title' }, icon(o.returnedAt ? 'check' : 'book', 20), t(o.returnedAt ? 'hand.doneTitle' : 'hand.readerTitle')), NL.handTimes(o)));
 
     if (['confirmed', 'ready', 'issued', 'completed'].indexOf(o.status) >= 0) {
       if (o.visitDate) {
@@ -380,7 +389,7 @@
       const sel = o.offers.filter(f => f.selected);
       if (sel.length) {
         nodes.push(h('h3', { class: 'section-title' }, t('order.selectedTitle')));
-        nodes.push(h('div', { class: 'book-grid' }, sel.map(f => NL.bookCard(f, { badge: NL.statusBadge(o.status) }))));
+        nodes.push(h('div', { class: 'book-grid' }, sel.map(f => NL.bookCard(f, { badge: f.returned && o.status !== 'returned_to_shelf' ? h('span', { class: 'tag tag-found' }, icon('check', 12), t('hand.isBack')) : NL.statusBadge(o.status) }))));
       }
     }
 

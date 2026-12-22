@@ -15,7 +15,7 @@ const kk = await push({ ...base, key: 'n_status', params: { to: 'awaiting_choice
 ok(kk[0] === 'Түнгі кітапхана' && kk[1].body.startsWith('ТК-2026-00001: әдебиет тізімі дайын') && kk[1].body.includes('16.00'), kk[1].body);
 const ru = await push({ ...base, lang: 'ru', scope: 'staff', key: 'n_reader_confirmed', params: { date: '2026-12-22', time: '20:00' } });
 ok(/22 декабря, 20:00/.test(ru[1].body), ru[1].body);
-for (const key of ['n_deferred', 'n_auto_cancel', 'n_auto_return', 'n_new_request']) { const r = await push({ ...base, lang: 'en', key, params: { date: '2026-12-23', count: 2, end: '16:00' } }); ok(!/[{}]|notif\./.test(r[1].body), r[1].body); }
+for (const key of ['n_deferred', 'n_auto_cancel', 'n_auto_return', 'n_new_request', 'n_not_returned', 'n_reader_overdue']) { const r = await push({ ...base, lang: 'en', key, params: { date: '2026-12-23', count: 2, end: '16:00' } }); ok(!/[{}]|notif\./.test(r[1].body), r[1].body); }
 ok((await push({})) [1].body === 'Тапсырысыңыз бойынша жаңалық бар.', 'empty push still shows a text');
 let w; on.notificationclick({ notification: { close() {}, data: ru[1].data }, waitUntil: x => { w = x; } }); await w;
 ok(opened[0] === 'https://x.kz/app/#/staff/order/' + encodeURIComponent('ТК-2026-00001'), 'click opens the order');
