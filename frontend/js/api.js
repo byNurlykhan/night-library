@@ -63,9 +63,16 @@
       const s = await this.call('status');
       Clock.sync(s.serverNow, s.utcOffset);
       API.lastStatus = s;
+      Store.set('status', { s, at: Date.now() });
       return s;
     }
   };
+  /* Соңғы белгілі күй: басты бет серверді күтпей ашылады, жаңасы артынша келеді */
+  const saved = Store.get('status', null);
+  if (saved && saved.s && saved.s.accept && Date.now() >= saved.at) {
+    Clock.sync(saved.s.serverNow + (Date.now() - saved.at), saved.s.utcOffset);
+    API.lastStatus = saved.s;
+  }
 
   /* ---------- Тіркелген оқырман ---------- */
   const Account = {
@@ -78,7 +85,7 @@
       if (mine.length && !Store.get('ticket', '')) Store.set('ticket', mine[0].ticket);
       Store.set('pairs', mine.concat(Store.pairs().filter(p => !mine.some(m => m.orderId === p.orderId))).slice(0, 30));
     },
-    drop() { ['acc', 'account', 'name', 'ticket', 'pairs'].forEach(k => Store.del(k)); },
+    drop() { ['acc', 'account', 'name', 'ticket', 'pairs', 'homeActive'].forEach(k => Store.del(k)); },
     /* Басқа құрылғыда жасалған тапсырыстар осында да көрінуі үшін */
     last: 0,
     async sync(maxAge) {

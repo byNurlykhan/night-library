@@ -129,12 +129,28 @@
       o.status === 'awaiting_choice' ? h('div', { class: 'card-cta' }, t('order.chooseNow'), icon('arrowRight', 18)) : null);
   }
 
-  /* ---------- Басты бет ---------- */
+  /* ---------- Басты бет ----------
+   * Соңғы белгілі дерекпен бірден ашылады, серверден жаңасы келгенде өзгеріс болса ғана қайта сызылады. */
+  let homeAt = 0;
+  const homeActive = () => { const mine = Store.pairs().map(p => p.orderId); return Store.get('homeActive', []).filter(o => mine.indexOf(o.id) >= 0); };
+  const homeSig = () => { const s = API.lastStatus, a = (s || {}).accept || {}; return JSON.stringify([a.open, a.today, a.start, a.end, a.opensDate, (s || {}).maxItems, homeActive()]); };
+  async function loadHome() {
+    await Promise.all([
+      API.status().catch(() => { /* соңғы белгілі күй */ }),
+      loadMyOrders().then(list => Store.set('homeActive', list.filter(o => ACTIVE.indexOf(o.status) >= 0).map(o => ({ id: o.id, status: o.status })))).catch(() => { /* - */ })
+    ]);
+    homeAt = Date.now();
+  }
   NL.route('/', async () => {
-    try { await API.status(); } catch (e) { /* соңғы белгілі күй */ }
-    let orders = [];
-    try { orders = await loadMyOrders(); } catch (e) { /* - */ }
-    const active = orders.filter(o => ACTIVE.indexOf(o.status) >= 0);
+    if (Date.now() - homeAt > 10000) {
+      const before = homeSig(), known = acceptNow();
+      let shown = false;
+      const load = loadHome().then(() => { if (shown && homeSig() !== before && /^#?\/?$/.test(location.hash)) NL.refresh(); });
+      /* Сақталған күй ескірсе (мысалы, кешегі), серверді сәл күтеміз: қате «ашық/жабық» көрінбеуі керек */
+      if (!known.a || known.flipped) await Promise.race([load, new Promise(r => setTimeout(r, 2500))]);
+      shown = true;
+    }
+    const active = homeActive();
     const waiting = active.filter(o => o.status === 'awaiting_choice');
     const st = acceptNow();
     const pill = acceptPill();

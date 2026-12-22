@@ -67,11 +67,21 @@
     view.classList.remove('entering');
     void view.offsetWidth;
     view.classList.add('entering');
-    if (!soft) window.scrollTo(0, 0);
+    if (!soft) { window.scrollTo(0, 0); document.getElementById('scroll').scrollTop = 0; }
+    hideSplash();
     document.title = page.title ? page.title + ' · ' + t('app.name') : t('app.name');
     updateBell();
   }
-  window.addEventListener('hashchange', () => render());
+  function hideSplash() {
+    const s = document.getElementById('splash');
+    if (!s) return;
+    document.documentElement.classList.remove('boot');
+    s.classList.add('gone');
+    setTimeout(() => s.remove(), 250);
+  }
+  /* Жаңа нұсқа жүктелсе, келесі бетке өткенде қосылады: оқып не жазып отырған бет үзілмейді */
+  let newVersion = false;
+  window.addEventListener('hashchange', () => { if (newVersion) location.reload(); else render(); });
   window.addEventListener('nl:lang', () => { render(true); drawInstallCard(); });
   window.addEventListener('nl:logout', () => { if (location.hash.indexOf('#/staff') === 0 && location.hash !== '#/staff/login') NL.go('/staff/login'); });
 
@@ -93,7 +103,7 @@
     if (page.home) {
       top.replaceChildren(
         h('a', { class: 'brand', href: page.kind === 'staff' ? '#/staff' : '#/' },
-          h('span', { class: 'brand-mark', html: '<svg viewBox="0 0 64 64" width="34" height="34"><rect width="64" height="64" rx="19" fill="#4A86F7"/><path d="M31 25c-5.5-3.6-12.5-4.6-19-3.6v26.2c6.5-1 13.5 0 19 3.6z" fill="#fff" opacity=".93"/><path d="M33 25c5.5-3.6 12.5-4.6 19-3.6v26.2c-6.5-1-13.5 0-19 3.6z" fill="#fff"/><path d="M16 28.4c3.8-.3 7.6.3 11 1.8M16 33.6c3.8-.3 7.6.3 11 1.8M16 38.8c3.8-.3 7.6.3 11 1.8M37 30.2c3.4-1.5 7.2-2.1 11-1.8M37 35.4c3.4-1.5 7.2-2.1 11-1.8M37 40.6c3.4-1.5 7.2-2.1 11-1.8" stroke="#4A86F7" stroke-opacity=".35" stroke-width="1.6" stroke-linecap="round" fill="none"/><path d="M45 8.5l1.4 3.6 3.6 1.4-3.6 1.4L45 18.5l-1.4-3.6-3.6-1.4 3.6-1.4z" fill="#fff"/><circle cx="53" cy="16.5" r="1.4" fill="#fff" opacity=".85"/></svg>' }),
+          h('img', { class: 'brand-mark', src: 'icons/logo-192.png', alt: '', width: 36, height: 36 }),
           h('span', { class: 'brand-text' }, h('b', null, t('app.name')), h('small', null, page.kind === 'staff' ? t('staff.panel') : t('app.org')))),
         h('div', { class: 'top-right' }, langSwitch(), page.kind === 'staff' && !NL.isStaff() ? null : bell()));
     } else {
@@ -160,7 +170,7 @@
     if (!canOfferInstall() || NL.isStaffPage()) return;
     if (Date.now() - Store.get('installLater', 0) < LATER_MS) return;
     installCard = h('div', { class: 'install-card', role: 'dialog', 'aria-label': t('pwa.title') },
-      h('img', { src: 'icons/icon-192.png', alt: '', width: 48, height: 48, class: 'install-icon' }),
+      h('img', { src: 'icons/logo-192.png', alt: '', width: 48, height: 48, class: 'install-icon' }),
       h('div', { class: 'install-body' },
         h('p', null, t('pwa.text')),
         h('div', { class: 'row gap' },
@@ -177,7 +187,7 @@
   function later() { Store.set('installLater', Date.now()); hideInstallCard(); }
   function helpSheet(titleKey, steps, textKey) {
     NL.sheet(h('div', { class: 'stack center-text' },
-      h('img', { src: 'icons/icon-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
+      h('img', { src: 'icons/logo-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
       h('h3', { class: 'sheet-title' }, t(titleKey)),
       steps.length ? h('div', { class: 'ios-steps' }, ...steps.map(([ic, key]) =>
         h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon(ic, 26)), h('span', null, t(key))))) : null,
@@ -185,7 +195,7 @@
   }
   function iosHelp() {
     NL.sheet(h('div', { class: 'stack center-text' },
-      h('img', { src: 'icons/icon-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
+      h('img', { src: 'icons/logo-192.png', alt: '', width: 64, height: 64, class: 'install-icon big' }),
       h('h3', { class: 'sheet-title' }, t('pwa.iosTitle')),
       h('div', { class: 'ios-steps' },
         h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon('share', 26)), h('span', null, t('pwa.iosStep1'))),
@@ -211,7 +221,13 @@
   window.addEventListener('appinstalled', () => { Store.set('installed', true); hideInstallCard(); });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) newVersion = true; });
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { /* - */ }));
+    /* Қосымша жабылмай, артта тұрса да жаңа нұсқаны тексереді */
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { /* - */ });
+    });
     navigator.serviceWorker.addEventListener('message', e => {
       const to = e.data && e.data.open;
       if (typeof to === 'string' && /^#\/(staff\/)?order\//.test(to)) NL.go(decodeURIComponent(to.slice(1)));
@@ -221,9 +237,11 @@
   /* ---------- Іске қосу ---------- */
   async function boot() {
     document.documentElement.lang = NL.getLang();
-    try { await API.status(); } catch (e) { /* бет өзі қате көрсетеді */ }
-    render();
-    poll();
+    setTimeout(hideSplash, 4000);
+    /* Басты бет соңғы белгілі күймен бірден ашылады; қалғандарына сервер уақыты керек */
+    if (!/^#?\/?$/.test(location.hash)) { try { await API.status(); } catch (e) { /* бет өзі қате көрсетеді */ } }
+    await render();
+    await poll();
     NL.Push.sync('reader'); NL.Push.sync('staff');
     if (isIOS() || isAndroid()) setTimeout(drawInstallCard, 2500);
   }
