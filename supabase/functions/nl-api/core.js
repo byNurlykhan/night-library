@@ -14,11 +14,14 @@ var NL_SCHEMA = {
   Users: ['id', 'login', 'name', 'role', 'salt', 'hash', 'active', 'createdAt'],
   Sessions: ['token', 'userId', 'expiresAt'],
   Orders: ['id', 'ticket', 'lang', 'status', 'createdAt', 'updatedAt', 'workDate', 'readerName',
-    'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note', 'issuedAt', 'returnedAt', 'overdueAt'],
+    'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note', 'issuedAt', 'returnedAt', 'overdueAt', 'remindedAt', 'readerId'],
   Requests: ['orderId', 'n', 'title', 'author', 'year', 'language', 'subject', 'isbn', 'comment'],
   Offers: ['id', 'orderId', 'n', 'catalogId', 'kind', 'title', 'author', 'year', 'shelf', 'note',
     'selected', 'returned', 'image'],
-  Notifications: ['id', 'audience', 'orderId', 'key', 'params', 'createdAt', 'readBy'],
+  Notifications: ['id', 'audience', 'orderId', 'key', 'params', 'createdAt', 'readBy', 'hiddenBy'],
+  /* Тіркелген оқырман: тек телефоны мен аты-жөні. Код пен токен хэштелген күйде сақталады */
+  Readers: ['id', 'phone', 'name', 'createdAt', 'code', 'codeUntil', 'codeBy'],
+  ReaderSessions: ['token', 'readerId', 'expiresAt'],
   Log: ['ts', 'time', 'actorType', 'actor', 'orderId', 'action', 'fromStatus', 'toStatus', 'details']
 };
 
@@ -30,6 +33,7 @@ var NL_DEFAULTS = {
   nightEnd: '23:00',
   slotMinutes: '30',
   autoReturnDelayMin: '30',
+  returnRemindAt: '23:20',
   maxItems: '5',
   bookingDaysAhead: '7',
   weekendDays: '',
@@ -45,7 +49,7 @@ var NL_DEFAULTS = {
 };
 
 var NL_EDITABLE = ['acceptStart', 'acceptEnd', 'nightStart', 'nightEnd', 'slotMinutes',
-  'autoReturnDelayMin', 'maxItems', 'bookingDaysAhead', 'weekendDays', 'holidays',
+  'autoReturnDelayMin', 'returnRemindAt', 'maxItems', 'bookingDaysAhead', 'weekendDays', 'holidays',
   'warnBeforeCloseMin', 'orderPrefix', 'sessionHours'];
 
 var NL_STATUSES = ['new', 'processing', 'awaiting_choice', 'confirmed', 'ready', 'issued',
@@ -64,9 +68,17 @@ var NL_TRANSITIONS = {
 
 /* Осы әрекеттер ортақ құлыппен (lock) кезекпен орындалады.
    login мұнда жоқ: құпиясөзді тексеру баяу, ол басқалардың жұмысын тоқтатып тұрмауы керек. */
-var NL_WRITE_ACTIONS = ['createOrder', 'readerSelect', 'readerConfirm', 'readerMarkRead', 'logout',
-  'saveOffers', 'transition', 'returnItems', 'markReturned', 'staffMarkRead',
+var NL_WRITE_ACTIONS = ['createOrder', 'readerSelect', 'readerConfirm', 'readerMarkRead', 'readerHide', 'logout', 'accRegister', 'accDelete',
+  'saveOffers', 'transition', 'returnItems', 'markReturned', 'staffMarkRead', 'staffHide',
   'addUser', 'setUserActive', 'resetPassword', 'changeOwnPassword', 'saveSettings', 'setClosedToday', 'runTick'];
+
+/* Телефонды бір пішімге келтіреді: 8 701…, 701…, +7 701… → +7701…. Қате болса, бос мәтін */
+function NLPhone(v) {
+  var raw = String(v == null ? '' : v).trim(), g = raw.replace(/\D/g, '');
+  if (raw.charAt(0) !== '+' && g.length === 10) g = '7' + g;
+  if (raw.charAt(0) !== '+' && g.length === 11 && g.charAt(0) === '8') g = '7' + g.slice(1);
+  return /^7\d{10}$/.test(g) || (raw.charAt(0) === '+' && /^[1-689]\d{8,14}$/.test(g)) ? '+' + g : '';
+}
 
 function NLError(code, params) {
   var e = new Error(code);
@@ -212,7 +224,7 @@ function createCore(host) {
   function notify(audience, orderId, key, params) {
     db.append('Notifications', {
       id: host.uuid(), audience: audience, orderId: orderId, key: key,
-      params: JSON.stringify(params || {}), createdAt: now(), readBy: ''
+      params: JSON.stringify(params || {}), createdAt: now(), readBy: '', hiddenBy: ''
     });
   }
   /* Мәртебе өзгеруінің жалғыз жолы: журналға жазады және оқырманға хабар жібереді */
@@ -241,6 +253,10 @@ function createCore(host) {
     return hit;
   }
 
+  function phoneOf(o) {
+    var u = o.readerId ? byId('Readers', o.readerId) : null;
+    return u ? u.phone : '';
+  }
   /* Оқырманның қолындағы, әлі қайтпаған әдебиет */
   function notBack(o) {
     return db.read('Offers').filter(function (f) {
@@ -274,7 +290,7 @@ function createCore(host) {
       })
     };
     if (staff) {
-      v.ticket = o.ticket; v.assignedTo = o.assignedTo; v.note = o.note;
+      v.ticket = o.ticket; v.phone = phoneOf(o); v.assignedTo = o.assignedTo; v.note = o.note;
       v.history = db.read('Log').filter(function (l) { return l.orderId === o.id; }).map(logView)
         .sort(function (a, b) { return b.ts - a.ts; });
     }
@@ -359,12 +375,13 @@ function createCore(host) {
     items.forEach(function (it) { need(it.author && it.language && it.subject, 'item_incomplete'); });
     items.forEach(function (it) { need(!it.year || /^\d{3,4}$/.test(it.year), 'bad_year'); });
 
+    var acc = account(d);
     var t = now(), L = loc(t), year = L.date.slice(0, 4), key = 'seq_' + year;
     var seq = (Number(S[key]) || 0) + 1;
     setSetting(key, seq);
     var id = (S.orderPrefix || 'ТК') + '-' + year + '-' + pad(seq, 5);
     db.append('Orders', { id: id, ticket: ticket, lang: lang, status: 'new', createdAt: t, updatedAt: t,
-      workDate: L.date, deferredCount: 0 });
+      workDate: L.date, deferredCount: 0, readerId: acc ? acc.id : '' });
     db.appendMany('Requests', items.map(function (it, i) {
       return { orderId: id, n: i + 1, title: it.title, author: it.author, year: it.year, language: it.language,
         subject: it.subject, isbn: it.isbn, comment: it.comment };
@@ -435,7 +452,7 @@ function createCore(host) {
   H.readerNotifications = function (d) {
     var ids = {};
     (d.pairs || []).slice(0, 30).forEach(function (p) { try { ids[readerAuth(p).id] = 1; } catch (e) { /* өткізіп жібереміз */ } });
-    var items = db.read('Notifications').filter(function (n) { return n.audience === 'reader' && ids[n.orderId]; })
+    var items = db.read('Notifications').filter(function (n) { return n.audience === 'reader' && ids[n.orderId] && !n.hiddenBy; })
       .map(function (n) {
         return { id: n.id, orderId: n.orderId, key: n.key, params: parse(n.params, {}), createdAt: Number(n.createdAt),
           read: n.readBy === 'r' };
@@ -454,7 +471,131 @@ function createCore(host) {
     return { ok: true };
   };
 
+  /* Хабарламаны тізімнен алып тастау. Жазбаның өзі базада қалады: hiddenBy белгісі ғана қойылады.
+     ids берілмесе, тізім толық тазаланады. */
+  function wantedIds(d) {
+    if (!Array.isArray(d.ids)) return function () { return true; };
+    var on = {};
+    d.ids.slice(0, 300).forEach(function (x) { on[String(x)] = 1; });
+    return function (id) { return on[id] === 1; };
+  }
+  H.readerHide = function (d) {
+    var ids = {}, want = wantedIds(d), patches = {};
+    (d.pairs || []).slice(0, 30).forEach(function (p) { try { ids[readerAuth(p).id] = 1; } catch (e) { /* - */ } });
+    db.read('Notifications').forEach(function (n) {
+      if (n.audience === 'reader' && ids[n.orderId] && !n.hiddenBy && want(n.id)) patches[n.id] = { readBy: 'r', hiddenBy: 'r' };
+    });
+    db.updateMany('Notifications', 'id', patches);
+    return { hidden: Object.keys(patches).length };
+  };
+
+  /* ----- Тіркелген оқырман -----
+     Тек телефон мен аты-жөні сұралады. Телефон СМС арқылы тексерілмейді, сондықтан нөмірді білу жеткіліксіз:
+     басқа құрылғыдан бір реттік кодпен ғана кіреді. Кодты оқырманның өз құрылғысы не кітапханашы береді. */
+  var ACC_DAYS = 365, CODE_MIN = 15;
+  function phone(v) { var p = NLPhone(v); need(p, 'bad_phone'); return p; }
+  function byPhone(p) { return db.read('Readers').filter(function (u) { return u.phone === p; })[0] || null; }
+  function account(d) {
+    if (!d.acc) return null;
+    var hash = host.sha256(String(d.acc));
+    var s = db.read('ReaderSessions').filter(function (x) { return x.token === hash && Number(x.expiresAt) > now(); })[0];
+    return s ? byId('Readers', s.readerId) : null;
+  }
+  function needAccount(d) { var u = account(d); need(u, 'acc_expired'); return u; }
+  function accLog(u, action, details) { log('account', u.id, '', action, '', '', details || ''); }
+  function openAccount(u) {
+    var token = host.uuid() + host.uuid();
+    db.append('ReaderSessions', { token: host.sha256(token), readerId: u.id, expiresAt: now() + ACC_DAYS * 86400000 });
+    return token;
+  }
+  function accView(u) {
+    var mine = db.read('Orders').filter(function (o) { return o.readerId === u.id; })
+      .sort(function (a, b) { return Number(b.createdAt) - Number(a.createdAt); }).slice(0, 30);
+    return { id: u.id, phone: u.phone, name: u.name, createdAt: Number(u.createdAt),
+      pairs: mine.map(function (o) { return { orderId: o.id, ticket: o.ticket }; }) };
+  }
+  /* Осы құрылғыдағы бұрынғы тапсырыстар тіркелгіге қосылады (билеті дәл келсе және басқа біреудікі болмаса) */
+  function adopt(u, pairs) {
+    (Array.isArray(pairs) ? pairs : []).slice(0, 30).forEach(function (p) {
+      try { var o = readerAuth(p || {}); if (!o.readerId) db.update('Orders', 'id', o.id, { readerId: u.id }); } catch (e) { /* - */ }
+    });
+  }
+  function newCode(u, by) {
+    var c = String(parseInt(host.uuid().slice(0, 12), 16) % 1000000);
+    while (c.length < 6) c = '0' + c;
+    db.update('Readers', 'id', u.id, { code: host.sha256(u.id + '|' + c), codeUntil: now() + CODE_MIN * 60000, codeBy: by });
+    return { code: c, minutes: CODE_MIN };
+  }
+  function accName(v) {
+    var name = str(v, 120).replace(/\s+/g, ' ');
+    need(name.length >= 3 && !/\d/.test(name), 'bad_name');
+    return name;
+  }
+
+  H.accRegister = function (d) {
+    var p = phone(d.phone), name = accName(d.name);
+    need(!byPhone(p), 'phone_taken');
+    var u = { id: host.uuid().slice(0, 12), phone: p, name: name, createdAt: now() };
+    db.append('Readers', u);
+    accLog(u, 'acc_register');
+    adopt(u, d.pairs);
+    return { acc: openAccount(u), account: accView(u) };
+  };
+  H.accLogin = function (d) {
+    var p = phone(d.phone), u = byPhone(p), c = digits(d.code);
+    need(u && u.code && Number(u.codeUntil) > now() && same(host.sha256(u.id + '|' + c), u.code), 'bad_code');
+    /* Кодты кітапханашы берсе (телефон жоғалған, нөмірді бөтен адам тіркеген), бұрынғы құрылғылар шығарылады */
+    if (u.codeBy === 'staff') db.removeWhere('ReaderSessions', 'readerId', u.id);
+    db.update('Readers', 'id', u.id, { code: '', codeUntil: '', codeBy: '' });
+    accLog(u, 'acc_login');
+    adopt(u, d.pairs);
+    return { acc: openAccount(u), account: accView(u) };
+  };
+  H.accSync = function (d) {
+    var u = needAccount(d), hash = host.sha256(String(d.acc)), until = now() + ACC_DAYS * 86400000;
+    db.read('ReaderSessions').forEach(function (s) {
+      if (s.token === hash && Number(s.expiresAt) < until - 30 * 86400000) db.update('ReaderSessions', 'token', hash, { expiresAt: until });
+    });
+    return accView(u);
+  };
+  H.accSave = function (d) {
+    var u = needAccount(d), name = accName(d.name);
+    if (name !== u.name) { db.update('Readers', 'id', u.id, { name: name }); accLog(u, 'acc_rename'); }
+    return accView(byId('Readers', u.id));
+  };
+  H.accCode = function (d) { var u = needAccount(d); accLog(u, 'acc_code'); return newCode(u, 'self'); };
+  H.accLogout = function (d) {
+    if (d.acc) db.removeWhere('ReaderSessions', 'token', host.sha256(String(d.acc)));
+    return { ok: true };
+  };
+  /* Тіркелгіні жою: телефоны мен аты-жөні өшеді, тапсырыстар кітапхана есебінде қалады */
+  H.accDelete = function (d) {
+    var u = needAccount(d), mine = db.read('Orders').filter(function (o) { return o.readerId === u.id; });
+    need(!mine.some(function (o) { return o.status === 'issued'; }), 'acc_has_books');
+    mine.forEach(function (o) { db.update('Orders', 'id', o.id, { readerId: '' }); });
+    db.removeWhere('ReaderSessions', 'readerId', u.id);
+    db.removeWhere('Readers', 'id', u.id);
+    accLog(u, 'acc_delete');
+    return { ok: true };
+  };
+
   /* ----- Кітапханашы ----- */
+  /* Барлық телефонды тізіп шығуға болмайды: нөмірдің не аттың бөлігі керек */
+  H.staffReaders = function (d, ctx) {
+    staffAuth(ctx.token);
+    var q = str(d.q, 60), g = digits(q);
+    need(g.length >= 4 || q.replace(/[\d\s+()-]/g, '').length >= 3, 'query_short');
+    return { readers: db.read('Readers').slice(0, 20).map(function (u) {
+      return { id: u.id, phone: u.phone, name: u.name, createdAt: Number(u.createdAt) };
+    }) };
+  };
+  H.staffReaderCode = function (d, ctx) {
+    var s = staffAuth(ctx.token), u = byId('Readers', d.id);
+    need(u, 'not_found');
+    log('staff', s.name, '', 'acc_code', '', '', { reader: u.id });
+    return newCode(u, 'staff');
+  };
+
   H.login = function (d) {
     var login = str(d.login, 40).toLowerCase();
     var u = null;
@@ -619,7 +760,7 @@ function createCore(host) {
     }).filter(function (g) { return g.items.some(function (i) { return !i.returned; }); });
     /* Оқырманның қолында жүргендер: уақыты өткендері жоғарыда */
     var out = db.read('Orders').filter(function (o) { return o.status === 'issued'; }).map(function (o) {
-      return { id: o.id, ticket: o.ticket, readerName: o.readerName, visitDate: o.visitDate, issuedAt: Number(o.issuedAt) || 0,
+      return { id: o.id, ticket: o.ticket, readerName: o.readerName, phone: phoneOf(o), visitDate: o.visitDate, issuedAt: Number(o.issuedAt) || 0,
         overdue: isOverdue(o), items: notBack(o).map(function (f) { return { title: f.title, author: f.author, shelf: f.shelf }; }) };
     }).sort(function (a, b) { return (b.overdue - a.overdue) || (a.visitDate < b.visitDate ? -1 : a.visitDate > b.visitDate ? 1 : 0); });
     return { groups: groups, out: out };
@@ -642,7 +783,7 @@ function createCore(host) {
 
   H.staffNotifications = function (d, ctx) {
     var u = staffAuth(ctx.token);
-    var items = db.read('Notifications').filter(function (n) { return n.audience === 'staff'; })
+    var items = db.read('Notifications').filter(function (n) { return n.audience === 'staff' && list(n.hiddenBy).indexOf(u.id) < 0; })
       .map(function (n) {
         return { id: n.id, orderId: n.orderId, key: n.key, params: parse(n.params, {}), createdAt: Number(n.createdAt),
           read: list(n.readBy).indexOf(u.id) >= 0 };
@@ -659,6 +800,17 @@ function createCore(host) {
     });
     if (Object.keys(patches).length) db.updateMany('Notifications', 'id', patches);
     return { ok: true };
+  };
+
+  H.staffHide = function (d, ctx) {
+    var u = staffAuth(ctx.token), want = wantedIds(d), patches = {};
+    db.read('Notifications').forEach(function (n) {
+      if (n.audience === 'staff' && want(n.id) && list(n.hiddenBy).indexOf(u.id) < 0) {
+        patches[n.id] = { hiddenBy: list(n.hiddenBy).concat([u.id]).join(',') };
+      }
+    });
+    db.updateMany('Notifications', 'id', patches);
+    return { hidden: Object.keys(patches).length };
   };
 
   H.log = function (d, ctx) {
@@ -737,7 +889,7 @@ function createCore(host) {
     var v = d.values || {}, clean = {};
     var timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
     NL_EDITABLE.forEach(function (k) { if (v[k] != null) clean[k] = str(v[k], 2000); });
-    ['acceptStart', 'acceptEnd', 'nightStart', 'nightEnd'].forEach(function (k) {
+    ['acceptStart', 'acceptEnd', 'nightStart', 'nightEnd', 'returnRemindAt'].forEach(function (k) {
       if (clean[k] != null) need(timeRe.test(clean[k]), 'bad_setting', { key: k });
     });
     need(hm(clean.acceptStart || S.acceptStart) < hm(clean.acceptEnd || S.acceptEnd), 'bad_setting', { key: 'acceptEnd' });
@@ -771,7 +923,7 @@ function createCore(host) {
 
   /* ---------- Автоматты әрекеттер (pg_cron 5 минут сайын шақырады) ---------- */
   function tick() {
-    var t = now(), L = loc(t), done = { cancelled: 0, deferred: 0, returned: 0, overdue: 0 };
+    var t = now(), L = loc(t), done = { cancelled: 0, deferred: 0, returned: 0, reminded: 0, overdue: 0 };
     var orders = db.read('Orders');
 
     /* 1. Қабылдау жабылғанда: расталмағанды тоқтату, өңделмегенді келесі жұмыс күніне ауыстыру */
@@ -798,6 +950,16 @@ function createCore(host) {
         setStatus(o, 'returned_to_shelf', 'system', 'system', 'auto_return', '', 'n_auto_return');
         notify('staff', o.id, 'n_return_needed', { orderId: o.id });
         done.returned++;
+      }
+      /* Әдебиет әлі қолында болса, белгіленген уақытта (23:20) бір рет еске саламыз. Сервер ұзақ тоқтап қалса,
+         кешіккен еске салу жіберілмейді: оның орнына кешігу туралы ескерту барады. */
+      if (o.status === 'issued' && o.visitDate && !o.remindedAt && t >= slotEpoch(o.visitDate, S.returnRemindAt)) {
+        db.update('Orders', 'id', o.id, { remindedAt: t });
+        if (t < slotEpoch(o.visitDate, S.returnRemindAt) + 30 * 60000 && !o.overdueAt) {
+          log('system', 'system', o.id, 'return_reminder', o.status, o.status, '');
+          notify('reader', o.id, 'n_return_soon', { orderId: o.id });
+          done.reminded++;
+        }
       }
       /* Берілген әдебиет сеанс біткенше қайтпаса, қызметкер мен оқырманға бір рет ескертіледі */
       if (isOverdue(o) && !o.overdueAt) {
@@ -855,4 +1017,4 @@ function createCore(host) {
   };
 }
 
-export { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NL_DEFAULTS };
+export { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NL_DEFAULTS, NLPhone };

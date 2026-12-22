@@ -72,10 +72,10 @@
     return h('a', { class: 'card order-card press', href: '#/staff/order/' + encodeURIComponent(o.id) },
       h('div', { class: 'row between' }, h('b', { class: 'order-id' }, o.id), NL.statusBadge(o.status)),
       h('p', { class: 'order-first' }, o.firstTitle, o.firstAuthor ? h('span', { class: 'muted' }, ' · ' + o.firstAuthor) : null),
-      h('div', { class: 'row between muted small wrap' },
-        h('span', null, icon('user', 14), ' ', o.readerName || t('staff.ticketN', { n: o.ticket })),
-        h('span', null, NL.plural('order.items', o.count) + ' · ' + NL.fmtDateTime(o.updatedAt))),
-      o.visitDate ? h('div', { class: 'muted small' }, icon('calendar', 14), ' ', NL.fmtDay(o.visitDate) + ' · ' + hmText(o.visitTime)) : null,
+      h('div', { class: 'meta' },
+        h('span', null, icon('user', 16), o.readerName || t('staff.ticketN', { n: o.ticket })),
+        h('span', null, icon('book', 16), NL.plural('order.items', o.count)),
+        o.visitDate ? h('span', null, icon('calendar', 16), NL.fmtDay(o.visitDate) + ' · ' + hmText(o.visitTime)) : h('span', null, icon('clock', 16), NL.fmtDateTime(o.updatedAt))),
       o.deferredCount ? h('span', { class: 'tag tag-alternative' }, t('staff.deferred', { n: o.deferredCount })) : null);
   }
 
@@ -111,6 +111,7 @@
       h('button', { class: 'user-chip press', onclick: accountSheet }, h('span', { class: 'avatar' }, (u.name || '?').slice(0, 1)),
         h('span', null, h('b', null, u.name), h('small', { class: 'muted' }, t('role.' + u.role)))),
       h('div', { class: 'row gap-s' },
+        h('a', { class: 'circle-btn', href: '#/staff/readers', title: t('readers.title'), 'aria-label': t('readers.title') }, icon('phone', 20)),
         isAdmin() ? h('a', { class: 'circle-btn', href: '#/staff/users', title: t('nav.users'), 'aria-label': t('nav.users') }, icon('users', 20)) : null,
         isAdmin() ? h('a', { class: 'circle-btn', href: '#/staff/settings', title: t('nav.settings'), 'aria-label': t('nav.settings') }, icon('sliders', 20)) : null,
         h('button', { class: 'circle-btn', onclick: logout, title: t('account.logout'), 'aria-label': t('account.logout') }, icon('logout', 20))));
@@ -130,10 +131,10 @@
           h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, icon('lamp', 20), t('tonight.title')), h('a', { class: 'link-btn', href: '#/staff/tonight' }, t('common.all'))),
           tn.orders.length ? tn.orders.slice(0, 6).map(o => h('a', { class: 'tonight-mini press', href: '#/staff/order/' + encodeURIComponent(o.id) },
             h('b', { class: 'time' }, hmText(o.visitTime)), h('span', null, o.readerName), NL.statusBadge(o.status)))
-            : h('p', { class: 'muted small' }, t('tonight.empty'))),
+            : h('p', { class: 'muted' }, t('tonight.empty'))),
         h('div', { class: 'card list-card' },
           h('div', { class: 'row between pad-x' }, h('h3', { class: 'card-title' }, icon('bell', 20), t('notifs.title')), h('a', { class: 'link-btn', href: '#/staff/notifications' }, t('common.all'))),
-          nf.items.length ? nf.items.slice(0, 5).map(n => NL.notifRow(n, true)) : h('p', { class: 'muted small pad-x' }, t('notifs.empty'))));
+          nf.items.length ? nf.items.slice(0, 5).map(n => NL.notifRow(n, true)) : h('p', { class: 'muted pad-x' }, t('notifs.empty'))));
     } catch (e) { /* - */ }
 
     return page(t('staff.panel'), '/staff', h('div', { class: 'page wide stack' },
@@ -163,6 +164,7 @@
         h('div', { class: 'row between' }, h('div', { class: 'order-big' }, o.id), NL.statusBadge(o.status)),
         h('div', { class: 'kv' },
           kv('staff.ticket', o.ticket), kv('staff.reader', o.readerName || '—'),
+          o.phone ? kv('staff.phone', h('a', { class: 'link', href: 'tel:' + o.phone }, NL.phoneText(o.phone))) : null,
           kv('staff.created', NL.fmtDateTime(o.createdAt)), kv('staff.workDate', o.workDate ? NL.fmtDay(o.workDate) : '—'),
           o.visitDate ? kv('order.visit', NL.fmtDay(o.visitDate, true) + ' · ' + hmText(o.visitTime)) : null,
           o.assignedTo ? kv('staff.assigned', o.assignedTo) : null,
@@ -209,7 +211,7 @@
         h('div', { class: 'row between wrap gap-s' }, h('h3', { class: 'card-title' }, icon(give ? 'book' : o.status === 'issued' ? 'rotate' : 'check', 20), t(titleKey)),
           o.overdue ? h('span', { class: 'tag tag-late' }, icon('alert', 12), t('hand.overdue')) : null),
         h('p', null, h('b', null, o.readerName || '—'), h('span', { class: 'muted' }, ' · ' + t('staff.ticketN', { n: o.ticket }))),
-        give ? h('p', { class: 'muted small' }, t('hand.giveHint')) : NL.handTimes(o),
+        give ? h('p', { class: 'muted' }, t('hand.giveHint')) : NL.handTimes(o),
         h('div', null, books.map(row)),
         give ? h('button', { class: 'btn primary wide', onclick: () => send('transition', { to: 'issued' }, 'hand.given') }, icon('check', 20), t('hand.give', { n: books.length })) : null,
         o.status === 'issued' ? h('button', { class: 'btn primary wide', onclick: async () => {
@@ -236,7 +238,7 @@
       if (o.status === 'confirmed' || o.status === 'ready') b.push(tr('returned_to_shelf', 'soft', 'act.noShow', true));
       if (['new', 'processing', 'awaiting_choice', 'confirmed', 'ready'].indexOf(o.status) >= 0) b.push(tr('cancelled', 'ghost danger-text', 'act.cancel', true));
       if (o.status === 'confirmed' || o.status === 'ready') b.push(h('button', { class: 'btn soft', onclick: printSlip }, icon('printer', 18), t('qr.slip')));
-      if (!b.length) b.push(h('p', { class: 'muted small' }, t('staff.noActions')));
+      if (!b.length) b.push(h('p', { class: 'muted' }, t('staff.noActions')));
       return b;
     }
 
@@ -288,7 +290,7 @@
               f.note ? h('span', { class: 'small' }, f.note) : null),
             f.kind !== 'notfound' ? h('button', { class: 'circle-btn sm soft', 'aria-label': t('common.edit'), onclick: () => offerSheet(f, i) }, icon('edit', 16)) : null,
             h('button', { class: 'circle-btn sm soft', 'aria-label': t('common.remove'), onclick: () => { draft.splice(i, 1); drawDraft(); } }, icon('trash', 16))))
-            : [h('p', { class: 'muted small' }, t('offer.emptyDraft'))]),
+            : [h('p', { class: 'muted' }, t('offer.emptyDraft'))]),
           h('div', { class: 'row gap end wrap' },
             h('button', { class: 'btn soft', onclick: () => save(false) }, t('offer.saveDraft')),
             h('button', { class: 'btn primary', onclick: () => save(true) }, icon('arrowRight', 18), t('offer.send'))));
@@ -309,7 +311,7 @@
           try { shot = await NL.toJpeg(blob); fresh = true; drawShot(); } catch (e) { NL.toastErr(e); }
         }
         function drawShot() {
-          shotBox.replaceChildren(shot ? h('img', { src: shot, alt: t('offer.image') }) : h('p', { class: 'muted small' }, t('offer.imageHint')),
+          shotBox.replaceChildren(shot ? h('img', { src: shot, alt: t('offer.image') }) : h('p', { class: 'muted' }, t('offer.imageHint')),
             h('div', { class: 'row gap-s wrap' },
               h('button', { type: 'button', class: 'btn soft sm', onclick: () => file.click() }, icon('image', 16), t(shot ? 'offer.imageReplace' : 'offer.imageAdd')),
               shot ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { shot = ''; fresh = false; drawShot(); } }, icon('trash', 16), t('common.remove')) : null));
@@ -353,7 +355,7 @@
         } catch (e) { NL.toastErr(e); }
       }
       drawDraft();
-      return h('div', { class: 'stack' }, h('h3', { class: 'section-title' }, t('offer.builder')), h('p', { class: 'muted small' }, t('offer.builderHint')), box, draftBox);
+      return h('div', { class: 'stack' }, h('h3', { class: 'section-title' }, t('offer.builder')), h('p', { class: 'muted' }, t('offer.builderHint')), box, draftBox);
     }
 
     function selectedView() {
@@ -374,6 +376,7 @@
 
   function actorText(l) {
     if (l.actorType === 'reader') return t('log.reader', { n: l.actor });
+    if (l.actorType === 'account') return t('log.account');
     if (l.actorType === 'system') return t('log.system');
     return l.actor;
   }
@@ -402,7 +405,7 @@
     }
     draw(r.orders);
     return page(t('tonight.title'), '/staff/tonight', h('div', { class: 'page stack' },
-      h('p', { class: 'muted lead' }, t('tonight.lead', { date: NL.fmtDay(r.date, true) })), list));
+      h('p', { class: 'muted' }, t('tonight.lead', { date: NL.fmtDay(r.date, true) })), list));
   });
 
   /* ---------- Сөреге қайтару ---------- */
@@ -413,7 +416,7 @@
     const out = r.out.map(o => h('a', { class: 'card pad stack-s press', href: '#/staff/order/' + encodeURIComponent(o.id) },
       h('div', { class: 'row between wrap gap-s' }, h('b', null, o.readerName || o.id),
         o.overdue ? h('span', { class: 'tag tag-late' }, icon('alert', 12), t('hand.overdue')) : NL.statusBadge('issued')),
-      h('span', { class: 'muted small' }, [o.id, t('staff.ticketN', { n: o.ticket }), NL.fmtDay(o.visitDate)].join(' · ')),
+      h('div', { class: 'muted small' }, [o.id, t('staff.ticketN', { n: o.ticket }), NL.fmtDay(o.visitDate), o.phone ? NL.phoneText(o.phone) : ''].filter(Boolean).join(' · ')),
       h('ul', { class: 'mini-list' }, o.items.map(i => h('li', null, h('span', null, i.title), i.shelf ? h('span', { class: 'shelf' }, i.shelf) : null)))));
     function draw(groups) {
       box.replaceChildren(...(groups.length ? groups.map(gr => h('div', { class: 'card pad stack-s' },
@@ -429,10 +432,10 @@
     draw(r.groups);
     return page(t('returns.title'), '/staff/returns', h('div', { class: 'page stack' },
       h('h3', { class: 'section-title' }, t('returns.outTitle'), h('span', { class: 'muted' }, ' · ' + out.length)),
-      h('p', { class: 'muted small' }, t('returns.outLead')),
-      out.length ? out : h('div', { class: 'card pad' }, h('p', { class: 'muted small' }, t('returns.outEmpty'))),
+      h('p', { class: 'muted' }, t('returns.outLead')),
+      out.length ? out : h('div', { class: 'card pad' }, h('p', { class: 'muted' }, t('returns.outEmpty'))),
       h('h3', { class: 'section-title' }, t('returns.shelfTitle'), h('span', { class: 'muted' }, ' · ' + r.groups.length)),
-      h('p', { class: 'muted small' }, t('returns.lead')), box));
+      h('p', { class: 'muted' }, t('returns.lead')), box));
   });
 
   /* ---------- QR сканер ---------- */
@@ -440,7 +443,7 @@
     const g = guard(); if (g) return g;
     const video = h('video', { class: 'scan-video', muted: true, playsInline: true, hidden: true });
     video.setAttribute('playsinline', '');
-    const hint = h('p', { class: 'muted small center-text' }, t('scan.hint'));
+    const hint = h('p', { class: 'muted' }, t('scan.hint'));
     const btn = h('button', { class: 'btn primary wide', onclick: () => start() }, icon('camera', 20), t('scan.start'));
     let last = '';
     function open(n) { if (navigator.vibrate) navigator.vibrate(60); NL.go('/staff/order/' + n); }
@@ -510,7 +513,7 @@
           h('div', { class: 'row gap-s' },
             h('button', { class: 'btn soft', onclick: () => NL.download('journal-' + stamp() + '.csv', new Blob([NL.toCSV([header()].concat(data.items.map(rowOf)))], { type: 'text/csv;charset=utf-8' })) }, icon('download', 18), 'CSV'),
             h('button', { class: 'btn soft', onclick: () => NL.download('journal-' + stamp() + '.xlsx', NL.toXLSX([header()].concat(data.items.map(rowOf)), t('log.title'))) }, icon('download', 18), 'Excel'))),
-        h('p', { class: 'muted small' }, icon('lock', 14), ' ', t('log.immutable'))),
+        h('p', { class: 'muted' }, icon('lock', 14), ' ', t('log.immutable'))),
       total, tableBox));
   });
 
@@ -520,7 +523,28 @@
     const r = await API.call('staffNotifications');
     if (r.unread) API.call('staffMarkRead').then(() => NL.setUnread(0)).catch(() => { /* - */ });
     return page(t('notifs.title'), '/staff', h('div', { class: 'page stack' }, NL.pushCard('staff', true),
-      r.items.length ? h('div', { class: 'card list-card' }, r.items.map(n => NL.notifRow(n, true))) : NL.empty('notifs.empty', 'night')));
+      NL.notifList(r.items, true, ids => API.call('staffHide', { ids }))));
+  });
+
+  /* ---------- Тіркелген оқырмандар: іздеу және кіру кодын беру ---------- */
+  NL.route('/staff/readers', async () => {
+    const g = guard(); if (g) return g;
+    const box = h('div', { class: 'stack' });
+    const q = h('input', { type: 'search', placeholder: t('readers.ph'), 'aria-label': t('readers.ph'), maxLength: 60 });
+    const give = u => h('button', { class: 'btn soft sm', onclick: async () => {
+      if (!await NL.confirmSheet(t('readers.codeAsk'), t('readers.codeAskText', { name: u.name }), t('readers.code'))) return;
+      try { NL.codeSheet(await API.call('staffReaderCode', { id: u.id }), 'readers.codeText'); } catch (e) { NL.toastErr(e); }
+    } }, icon('key', 16), t('readers.code'));
+    return page(t('readers.title'), '/staff', h('div', { class: 'page stack' },
+      h('p', { class: 'muted' }, t('readers.lead')),
+      h('form', { class: 'search-pill', onsubmit: async e => {
+        e.preventDefault();
+        try {
+          const list = (await API.call('staffReaders', { q: q.value })).readers;
+          box.replaceChildren(...(list.length ? list.map(u => h('div', { class: 'card pad user-card' }, h('span', { class: 'avatar' }, u.name.slice(0, 1)),
+            h('div', { class: 'grow' }, h('b', null, u.name), h('div', { class: 'muted small' }, h('a', { href: 'tel:' + u.phone }, NL.phoneText(u.phone)))), give(u))) : [NL.empty('readers.none')]));
+        } catch (err) { NL.toastErr(err); }
+      } }, icon('search', 20), q, h('button', { type: 'submit', class: 'circle-btn sm soft', 'aria-label': t('readers.title') }, icon('arrowRight', 18))), box));
   });
 
   /* ---------- Пайдаланушылар (әкімші) ---------- */
@@ -580,6 +604,7 @@
     const F = {
       acceptStart: inp('acceptStart', 'time'), acceptEnd: inp('acceptEnd', 'time'),
       nightStart: inp('nightStart', 'time'), nightEnd: inp('nightEnd', 'time'),
+      returnRemindAt: inp('returnRemindAt', 'time'),
       slotMinutes: inp('slotMinutes', 'number', { min: 5, max: 240 }), autoReturnDelayMin: inp('autoReturnDelayMin', 'number', { min: 0, max: 1440 }),
       maxItems: inp('maxItems', 'number', { min: 1, max: 30 }), bookingDaysAhead: inp('bookingDaysAhead', 'number', { min: 0, max: 60 }),
       warnBeforeCloseMin: inp('warnBeforeCloseMin', 'number', { min: 1, max: 240 }), sessionHours: inp('sessionHours', 'number', { min: 1, max: 72 }),
@@ -601,7 +626,7 @@
 
     return page(t('nav.settings'), '/staff', h('div', { class: 'page wide stack' },
       h('div', { class: 'card pad row between closed-today' },
-        h('div', null, h('b', null, t('set.closedToday')), h('p', { class: 'muted small' }, t('set.closedTodayHint'))), closedSwitch),
+        h('div', null, h('b', null, t('set.closedToday')), h('p', { class: 'muted' }, t('set.closedTodayHint'))), closedSwitch),
       h('form', { class: 'stack', onsubmit: async e => {
         e.preventDefault();
         const values = {};
@@ -612,10 +637,10 @@
       } },
       h('div', { class: 'settings-grid' },
         group('set.g.accept', 'clock', h('div', { class: 'grid2' }, fld('acceptStart'), fld('acceptEnd')), fld('warnBeforeCloseMin', true), fld('maxItems'), fld('orderPrefix', true)),
-        group('set.g.night', 'lamp', h('div', { class: 'grid2' }, fld('nightStart'), fld('nightEnd')), h('div', { class: 'grid2' }, fld('slotMinutes'), fld('bookingDaysAhead')), fld('autoReturnDelayMin', true)),
+        group('set.g.night', 'lamp', h('div', { class: 'grid2' }, fld('nightStart'), fld('nightEnd')), h('div', { class: 'grid2' }, fld('slotMinutes'), fld('bookingDaysAhead')), fld('returnRemindAt', true), fld('autoReturnDelayMin', true)),
         group('set.g.days', 'calendar', h('span', { class: 'field-label' }, t('set.weekendDays')), weekend,
           field('set.holidays', F.holidays, 'set.holidaysHint'),
-          h('div', { class: 'row gap' }, holidayPick, h('button', { type: 'button', class: 'btn soft sm', onclick: () => {
+          h('div', { class: 'row gap wrap' }, holidayPick, h('button', { type: 'button', class: 'btn soft sm', onclick: () => {
             if (holidayPick.value) F.holidays.value = (F.holidays.value.trim() ? F.holidays.value.trim() + '\n' : '') + holidayPick.value;
           } }, icon('plus', 16), t('common.add')))),
         group('set.g.system', 'sliders', fld('sessionHours'),
@@ -629,7 +654,7 @@
   /* Кітапхана қабырғасына ілетін QR-код */
   function posterCard() {
     return h('div', { class: 'card pad stack' }, h('h3', { class: 'card-title' }, icon('qr', 20), t('qr.posterTitle')),
-      h('p', { class: 'muted small' }, t('qr.posterHint')), NL.qrHolder(NL.siteUrl()),
+      h('p', { class: 'muted' }, t('qr.posterHint')), NL.qrHolder(NL.siteUrl()),
       h('div', null, h('button', { type: 'button', class: 'btn soft', onclick: async () => {
         try {
           const code = await NL.qr(NL.siteUrl());
@@ -656,7 +681,7 @@
       } }, icon('archive', 18), t('backup.now'));
       box.replaceChildren(
         h('h3', { class: 'card-title' }, icon('archive', 20), t('backup.title')),
-        h('p', { class: 'muted small' }, t('backup.hint')),
+        h('p', { class: 'muted' }, t('backup.hint')),
         h('p', late ? { class: 'warn-text' } : null, !d ? t('backup.unknown') : late ? t('backup.late') : d.lastAt ? t('backup.last', { time: NL.fmtDateTime(d.lastAt) }) : t('backup.none')),
         ...(d ? d.files.slice(0, 5).map(f => h('div', { class: 'row between' }, h('span', null, nameTime(f.name), h('span', { class: 'muted small' }, ' · ' + sizeText(f.bytes))),
           h('button', { type: 'button', class: 'btn ghost sm', onclick: () => save(f.name) }, icon('download', 16), t('backup.download')))) : []),

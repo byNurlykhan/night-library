@@ -133,7 +133,7 @@
       await API.status();
       if (NL.isStaffPage()) {
         if (NL.isStaff()) { const r = await API.call('staffNotifications'); NL.setUnread(r.unread); }
-      } else if (Store.pairs().length) {
+      } else if (await NL.Account.sync(120000), Store.pairs().length) {
         const r = await API.call('readerNotifications', { pairs: Store.pairs() });
         NL.setUnread(r.unread);
       } else NL.setUnread(0);
@@ -181,7 +181,7 @@
       h('h3', { class: 'sheet-title' }, t(titleKey)),
       steps.length ? h('div', { class: 'ios-steps' }, ...steps.map(([ic, key]) =>
         h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon(ic, 26)), h('span', null, t(key))))) : null,
-      textKey ? h('p', { class: 'muted small' }, t(textKey)) : null));
+      textKey ? h('p', { class: 'muted' }, t(textKey)) : null));
   }
   function iosHelp() {
     NL.sheet(h('div', { class: 'stack center-text' },
@@ -190,7 +190,7 @@
       h('div', { class: 'ios-steps' },
         h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon('share', 26)), h('span', null, t('pwa.iosStep1'))),
         h('div', { class: 'ios-step' }, h('span', { class: 'ios-share' }, icon('addSquare', 26)), h('span', null, t('pwa.iosStep2')))),
-      h('p', { class: 'muted small' }, t('pwa.iosText'))));
+      h('p', { class: 'muted' }, t('pwa.iosText'))));
   }
   NL.canInstall = () => !isStandalone();
   NL.install = async () => {

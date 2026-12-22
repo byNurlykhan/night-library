@@ -26,6 +26,8 @@ for (const a of ['returnItems', 'offerImage', 'staffPush', 'backupNow', 'backupL
   ok((await call(a, {})).error === 'auth_required', a + ' needs login');
 for (const a of ['catalogSearch', 'catalogImportStart', 'catalogSheet']) ok((await call(a, {}, tok)).error === 'unknown_action', a + ' is gone');
 
+for (const a of ['staffHide', 'staffReaders', 'staffReaderCode']) ok((await call(a, {})).error === 'auth_required', a + ' needs login');
+
 /* --- Тапсырыс жолы --- */
 const items = [{ title: 'Абай жолы', author: 'Ауэзов', language: 'kk', subject: 'Роман' }];
 const ids = [];
@@ -128,12 +130,75 @@ at('2026-12-22T22:00:00'); er = (await call('returnItems', { orderId: E.id }, to
 ok(er.status === 'completed' && er.returnedAt === NOW && er.offers.every(f => f.returned), 'last book closes the order');
 ok((await flushPush()).filter(p => p.url.endsWith('/e1')).length === 1, 'reader gets a return receipt');
 ok((await call('returnItems', { orderId: E.id }, tok)).error === 'bad_status', 'second scan changes nothing');
+at('2026-12-22T23:19:00'); ok((await sys('__tick')).data.reminded === 0, 'no reminder before 23:20');
+await pr(F.id, '902', sub('f1')); await flushPush();
+at('2026-12-22T23:20:00'); ok((await sys('__tick')).data.reminded === 1, 'reminder at 23:20 only for the reader who still has books');
+ps = await flushPush(); ok(ps.length === 1 && ps[0].url.endsWith('/f1') && ps[0].headers.TTL === '3600', 'reminder goes to the phone');
+at('2026-12-22T23:25:00'); ok((await sys('__tick')).data.reminded === 0, 'reminded once');
 at('2026-12-22T23:29:00'); ok((await sys('__tick')).data.overdue === 0, 'not overdue yet');
 at('2026-12-22T23:31:00'); ok((await sys('__tick')).data.overdue === 1 && (await sys('__tick')).data.overdue === 0, 'overdue warned once');
 tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
 ok((await F.see()).overdue && (await call('dashboard', {}, tok)).data.counts.overdue === 1 && (await call('returnList', {}, tok)).data.out[0].overdue, 'overdue is visible');
 ok((await call('transition', { orderId: F.id, to: 'completed' }, tok)).data.offers.every(f => f.returned), 'old button returns everything');
 ok((await one(`select count(*)::int n from nl_log where action = 'item_given_back'`)).n === 4, 'every return is logged');
+
+/* --- Хабарламаны тазалау: тізімнен кетеді, базада қалады --- */
+{
+  const total = async () => (await one('select count(*)::int n from nl_notifications')).n, before = await total(), pf = [{ orderId: F.id, ticket: '902' }];
+  let rn = (await call('readerNotifications', { pairs: pf })).data; const len = rn.items.length;
+  ok(rn.items.some(n => n.key === 'n_return_soon') && len > 3, 'reader sees the reminder');
+  ok((await call('readerHide', { pairs: [{ orderId: F.id, ticket: 'x' }] })).data.hidden === 0, 'cannot clear for another reader');
+  ok((await call('readerHide', { pairs: pf, ids: [rn.items[0].id] })).data.hidden === 1 && (await call('readerNotifications', { pairs: pf })).data.items.length === len - 1, 'one notification removed');
+  await call('readerHide', { pairs: pf }); rn = (await call('readerNotifications', { pairs: pf })).data;
+  ok(rn.items.length === 0 && rn.unread === 0, 'reader list cleared');
+  await call('addUser', { login: 'two', name: 'Екінші', password: 'ekinshi123' }, tok);
+  const t2 = (await call('login', { login: 'two', password: 'ekinshi123' }, '', '2.2.2.9')).data.token, sn = (await call('staffNotifications', {}, tok)).data.items;
+  await call('staffHide', { ids: [sn[0].id] }, tok); ok((await call('staffNotifications', {}, tok)).data.items.every(n => n.id !== sn[0].id), 'staff removes one');
+  await call('staffHide', {}, tok); ok((await call('staffNotifications', {}, tok)).data.items.length === 0 && (await call('staffNotifications', {}, t2)).data.items.length === sn.length, 'cleared only for that staff member');
+  ok(await total() === before, 'nothing is deleted from the database');
+}
+
+/* --- Тіркелген оқырман --- */
+{
+  const ip = '20.0.0.1', acall = (a, d, i) => call(a, d, '', i || ip);
+  ok((await acall('accRegister', { phone: '123', name: 'Айгүл Серік' })).error === 'bad_phone' && (await acall('accRegister', { phone: '87011234567', name: 'А' })).error === 'bad_name', 'phone and name are checked');
+  ok((await acall('accRegister', { phone: '87011234567', name: '900101300123' })).error === 'bad_name', 'IIN is not accepted as a name');
+  const rg = (await acall('accRegister', { phone: '8 701 123-45-67', name: ' Айгүл  Серік ', iin: '900101300123', pairs: [{ orderId: F.id, ticket: '902' }, { orderId: E.id, ticket: 'wrong' }] })).data;
+  ok(rg?.account.phone === '+77011234567' && rg.account.name === 'Айгүл Серік', 'registered');
+  ok(rg.account.pairs.length === 1 && rg.account.pairs[0].orderId === F.id, 'own order joins the account, a wrong ticket does not');
+  const row = await one('select * from nl_readers'); ok(Object.keys(row).join() === 'id,phone,name,createdAt,code,codeUntil,codeBy' && !JSON.stringify(row).includes('900101'), 'only phone and name are stored');
+  ok((await pg.query('select token from nl_readersessions')).rows.every(x => x.token !== rg.acc), 'token is stored hashed');
+  for (const v of ['+7 701 123 45 67', '7011234567', '77011234567']) ok((await acall('accRegister', { phone: v, name: 'Басқа Адам' })).error === 'phone_taken', 'phone is taken: ' + v);
+  ok((await acall('accSync', { acc: 'nope' })).error === 'acc_expired' && (await acall('accSync', {})).error === 'acc_expired', 'bad account token');
+  at('2026-12-22T14:00:00');
+  const no = (await acall('createOrder', { acc: rg.acc, ticket: '902', items })).data.orderId;
+  ok((await acall('accSync', { acc: rg.acc })).data.pairs[0].orderId === no, 'new order belongs to the account');
+  tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+  ok((await call('getOrder', { orderId: no }, tok)).data.phone === '+77011234567', 'staff sees the phone');
+  ok(!JSON.stringify((await acall('readerOrders', { pairs: [{ orderId: no, ticket: '902' }] })).data).includes('7011234567'), 'phone is not in reader answers');
+  await acall('readerPush', { acc: rg.acc, pairs: [{ orderId: F.id, ticket: '902' }], sub: sub('acc1') }); await flushPush();
+  await call('saveOffers', { orderId: no, send: true, offers: [{ n: 1, kind: 'found', title: 'Кітап' }] }, tok);
+  ps = await flushPush(); ok(ps.filter(p => p.url.endsWith('/acc1')).length === 1, 'account device hears about every order, once ' + ps.length);
+  ok((await acall('accLogin', { phone: '87011234567', code: '' })).error === 'bad_code', 'phone alone does not open the account');
+  const c1 = (await acall('accCode', { acc: rg.acc })).data.code; ok(/^\d{6}$/.test(c1), 'code from own device');
+  const l2 = (await acall('accLogin', { phone: '87011234567', code: c1 })).data; ok(l2?.account.pairs.length === 2, 'second device sees all orders');
+  ok((await acall('accLogin', { phone: '87011234567', code: c1 })).error === 'bad_code', 'code works once');
+  ok((await acall('accSync', { acc: rg.acc })).ok, 'first device stays in');
+  ok((await call('staffReaders', { q: '70' }, tok)).error === 'query_short' && (await call('staffReaders', { q: '%%%' }, tok)).data.readers.length === 0, 'no full phone list');
+  for (const v of ['4567', '8701123', 'айгүл']) ok((await call('staffReaders', { q: v }, tok)).data?.readers.length === 1, 'staff finds reader: ' + v);
+  const c2 = (await call('staffReaderCode', { id: rg.account.id }, tok)).data.code;
+  NOW += 16 * 60000; ok((await acall('accLogin', { phone: '87011234567', code: c2 })).error === 'bad_code', 'code expires');
+  const c3 = (await call('staffReaderCode', { id: rg.account.id }, tok)).data.code, l3 = (await acall('accLogin', { phone: '87011234567', code: c3 })).data;
+  ok(l3?.acc && (await acall('accSync', { acc: rg.acc })).error === 'acc_expired' && (await acall('accSync', { acc: l2.acc })).error === 'acc_expired', 'staff code signs out the old devices');
+  ok((await one(`select count(*)::int n from nl_push where target like 'reader:%'`)).n === 0, 'old devices get no push');
+  const bad = []; for (let i = 0; i < 7; i++) bad.push((await acall('accLogin', { phone: '87011234567', code: '00000' + i }, '21.0.0.' + i)).error); ok(bad.at(-1) === 'too_many_requests', 'code guessing blocked');
+  ok((await acall('accSave', { acc: l3.acc, name: 'Айгүл Серікқызы' })).data.name === 'Айгүл Серікқызы', 'rename');
+  await pg.query(`update nl_orders set status = 'issued' where id = $1`, [no]); ok((await acall('accDelete', { acc: l3.acc })).error === 'acc_has_books', 'cannot delete with books on hand');
+  await pg.query(`update nl_orders set status = 'completed' where id = $1`, [no]); ok((await acall('accDelete', { acc: l3.acc })).ok, 'account deleted');
+  ok((await one('select (select count(*) from nl_readers) + (select count(*) from nl_readersessions) as n')).n == 0 && (await one(`select count(*)::int n from nl_orders where "readerId" <> ''`)).n === 0, 'phone and name are gone');
+  ok((await one(`select count(*)::int n from nl_log where details like '%7011234567%' or actor like '%Айгүл%'`)).n === 0, 'no phone in the log');
+  at('2026-12-22T23:40:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+}
 
 /* --- Журнал, баптау, пайдаланушылар --- */
 const lg = async f => (await call('log', f, tok)).data;
@@ -143,7 +208,7 @@ ok((await lg({ orderId: 'tk-2026-00001' })).items.every(l => l.orderId === A), '
 ok((await lg({ from: '2026-12-23' })).total === 0 && (await lg({ to: '2026-12-17' })).total === 0 && (await lg({ actor: 'Әкімші' })).total > 3, 'log filter by date and staff');
 for (const s of ['delete from nl_log', `update nl_log set actor='x'`, 'truncate nl_log']) { let e = 0; try { await pg.query(s); } catch { e = 1; } ok(e, 'log immutable: ' + s.slice(0, 8)); }
 ok((await call('saveSettings', { values: { maxItems: '7', catalogMode: 'api' } }, tok)).data?.values.maxItems === '7', 'settings saved');
-ok((await call('addUser', { login: 'lib1', name: 'Кітапханашы', password: 'kitap12345' }, tok)).data?.users.length === 2, 'add user');
+ok((await call('addUser', { login: 'lib1', name: 'Кітапханашы', password: 'kitap12345' }, tok)).data?.users.length === 3, 'add user');
 const lib = (await call('login', { login: 'lib1', password: 'kitap12345' })).data.token;
 ok((await call('backupNow', {}, lib)).error === 'forbidden' && (await call('getSettings', {}, lib)).error === 'forbidden', 'librarian is not admin');
 ok((await call('changeOwnPassword', { oldPassword: 'kitap12345', newPassword: 'kitap54321' }, lib)).ok, 'change password');

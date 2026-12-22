@@ -67,7 +67,7 @@
         draw();
       } }, icon('bell', 18), t(key));
       box.replaceChildren(h('h3', { class: 'card-title' }, icon('bell', 20), t('push.title')),
-        h('p', { class: 'muted small' }, t(st === 'off' ? 'push.text.' + scope : 'push.state.' + st)));
+        h('p', { class: 'muted' }, t(st === 'off' ? 'push.text.' + scope : 'push.state.' + st)));
       if (st === 'off') box.appendChild(h('div', null, act('push.enable', 'primary', async () => { await Push.enable(scope); NL.toast(t('push.enabled'), 'ok'); })));
       if (st === 'on') box.appendChild(h('div', null, act('push.disable', 'soft', () => Push.off(scope))));
       if (st === 'ios') box.appendChild(h('div', null, h('button', { type: 'button', class: 'btn primary', onclick: () => NL.install() }, icon('download', 18), t('profile.installBtn'))));

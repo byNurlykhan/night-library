@@ -33,6 +33,9 @@
   const API = {
     token() { return Store.get('token', ''); },
     async call(action, data) {
+      /* Тіркелген оқырманның белгісі тек керек әрекеттерге қосылады */
+      const acc = Store.get('acc', '');
+      if (acc && (action === 'createOrder' || action === 'readerPush' || /^acc[A-Z]/.test(action))) data = Object.assign({ acc }, data);
       let res;
       try {
         const r = await fetch(window.NL_CONFIG.API_URL, {
@@ -50,6 +53,7 @@
           Store.del('token'); Store.del('user');
           window.dispatchEvent(new CustomEvent('nl:logout'));
         }
+        if (code === 'acc_expired') Account.drop();
         if (res && res.detail) console.warn('server:', res.detail);
         throw new ApiError(code, res && res.params);
       }
@@ -63,5 +67,26 @@
     }
   };
 
-  window.NL = Object.assign(window.NL || {}, { Store, Clock, API, ApiError });
+  /* ---------- Тіркелген оқырман ---------- */
+  const Account = {
+    me() { return Store.get('acc', '') ? Store.get('account', null) : null; },
+    save(r) {
+      if (r.acc) Store.set('acc', r.acc);
+      const u = r.account || r, mine = u.pairs || [];
+      Store.set('account', { id: u.id, name: u.name, phone: u.phone });
+      Store.set('name', u.name);
+      if (mine.length && !Store.get('ticket', '')) Store.set('ticket', mine[0].ticket);
+      Store.set('pairs', mine.concat(Store.pairs().filter(p => !mine.some(m => m.orderId === p.orderId))).slice(0, 30));
+    },
+    drop() { ['acc', 'account', 'name', 'ticket', 'pairs'].forEach(k => Store.del(k)); },
+    /* Басқа құрылғыда жасалған тапсырыстар осында да көрінуі үшін */
+    last: 0,
+    async sync(maxAge) {
+      if (!this.me() || Date.now() - this.last < maxAge) return;
+      this.last = Date.now();
+      try { this.save(await API.call('accSync')); } catch (e) { /* желі жоқ болса, сақталған тізім көрсетіледі */ }
+    }
+  };
+
+  window.NL = Object.assign(window.NL || {}, { Account, Store, Clock, API, ApiError });
 })();

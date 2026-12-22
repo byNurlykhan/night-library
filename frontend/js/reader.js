@@ -90,12 +90,16 @@
           b.author ? h('span', null, icon('user', 16), b.author) : null,
           b.year ? h('span', null, icon('calendar', 16), b.year) : null,
           b.shelf ? h('span', null, icon('pin', 16), b.shelf) : null),
-        b.note ? h('p', { class: 'muted small' }, b.note) : null,
+        b.note ? h('p', { class: 'muted' }, b.note) : null,
         NL.thumb(b.imageUrl),
         opts.actions ? h('div', { class: 'book-actions' }, opts.actions) : null));
   };
 
-  NL.notifText = n => window.NL_NOTIF_TEXT(t, d => NL.fmtDay(d, true), Object.assign({}, n, { params: Object.assign({ end: endText() }, n.params) }));
+  /* Тізімде тапсырыс нөмірі бөлек жолда тұрады, сондықтан мәтіннің басынан алынады */
+  NL.notifText = n => {
+    const s = window.NL_NOTIF_TEXT(t, d => NL.fmtDay(d, true), Object.assign({}, n, { params: Object.assign({ end: endText() }, n.params) })).replace(n.orderId + ': ', '');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  };
 
   function field(labelKey, input, hintKey, required) {
     return h('label', { class: 'field' },
@@ -105,6 +109,7 @@
   NL.field = field;
 
   async function loadMyOrders() {
+    await NL.Account.sync(15000);
     const pairs = Store.pairs();
     if (!pairs.length) return [];
     const r = await API.call('readerOrders', { pairs });
@@ -118,9 +123,9 @@
     return h('a', { class: 'card order-card press', href: '#/order/' + encodeURIComponent(o.id) },
       h('div', { class: 'row between' }, h('b', { class: 'order-id' }, o.id), NL.statusBadge(o.status)),
       first ? h('p', { class: 'order-first' }, first.title, first.author ? h('span', { class: 'muted' }, ' · ' + first.author) : null) : null,
-      h('div', { class: 'row between muted small' },
-        h('span', null, NL.plural('order.items', o.requests.length)),
-        h('span', null, NL.fmtDateTime(o.createdAt))),
+      h('div', { class: 'meta' },
+        h('span', null, icon('clock', 16), NL.fmtDateTime(o.createdAt)),
+        h('span', null, icon('book', 16), NL.plural('order.items', o.requests.length))),
       o.status === 'awaiting_choice' ? h('div', { class: 'card-cta' }, t('order.chooseNow'), icon('arrowRight', 18)) : null);
   }
 
@@ -135,9 +140,9 @@
     const pill = acceptPill();
     watchAccept(() => { /* пиль мен таймер өздері жаңарады */ });
 
-    const banner = h('a', { class: 'info-banner press', href: active.length ? (waiting.length === 1 ? '#/order/' + encodeURIComponent(waiting[0].id) : '#/orders') : '#/find' },
-      h('span', { class: 'ib-icon' }, icon(active.length ? 'list' : 'hash', 20)),
-      h('span', { class: 'ib-text' }, active.length ? NL.plural('home.activeOrders', active.length) : t('home.haveNumber')),
+    const banner = !active.length && NL.Account.me() ? null : h('a', { class: 'info-banner press', href: active.length ? (waiting.length === 1 ? '#/order/' + encodeURIComponent(waiting[0].id) : '#/orders') : '#/register' },
+      h('span', { class: 'ib-icon' }, icon(active.length ? 'list' : 'user', 20)),
+      h('span', { class: 'ib-text' }, active.length ? NL.plural('home.activeOrders', active.length) : t('acc.banner')),
       h('span', { class: 'ib-arrow' }, icon('arrowRight', 20)));
 
     const chips = h('div', { class: 'quick' },
@@ -256,7 +261,7 @@
     addBtn,
     submit);
 
-    page.node = h('div', { class: 'page stack' }, warnBanner(), h('p', { class: 'muted lead' }, t('new.lead')), form);
+    page.node = h('div', { class: 'page stack' }, warnBanner(), h('p', { class: 'muted' }, t('new.lead')), form);
     return page;
   });
 
@@ -277,7 +282,7 @@
           h('p', { class: 'muted' }, t('created.label')),
           h('div', { class: 'big-number', id: 'order-number' }, id.toUpperCase()),
           h('div', { class: 'row center' }, copyBtn),
-          h('p', { class: 'muted small' }, t('created.keep'))),
+          h('p', { class: 'muted' }, t('created.keep'))),
         NL.pushCard('reader'),
         h('div', { class: 'card pad stack' },
           h('h3', { class: 'card-title' }, t('created.nextTitle')),
@@ -316,7 +321,7 @@
     return {
       title: t('find.title'), back: '/', kind: 'reader', navKey: '/orders',
       node: h('div', { class: 'page stack' },
-        h('p', { class: 'muted lead' }, t('find.lead')),
+        h('p', { class: 'muted' }, t('find.lead')),
         h('form', { class: 'card pad stack', onsubmit: async e => {
           e.preventDefault();
           btn.disabled = true;
@@ -367,8 +372,8 @@
     if (o.status === 'awaiting_choice') nodes.push(choiceList(o, pair));
     if (['confirmed', 'ready', 'issued'].indexOf(o.status) >= 0) {
       const back = o.status === 'issued';
-      nodes.push(h('div', { class: 'card pad stack-s center-text' }, h('h3', { class: 'card-title center' }, icon('qr', 20), t(back ? 'qr.backTitle' : 'qr.readerTitle')),
-        NL.qrHolder(NL.orderUrl(o.id)), h('p', { class: 'muted small' }, t(back ? 'qr.backText' : 'qr.readerText'))));
+      nodes.push(h('div', { class: 'card pad stack' }, h('h3', { class: 'card-title' }, icon('qr', 20), t(back ? 'qr.backTitle' : 'qr.readerTitle')),
+        NL.qrHolder(NL.orderUrl(o.id)), h('p', { class: 'muted' }, t(back ? 'qr.backText' : 'qr.readerText'))));
       /* Кітапханашы кодты оқып, белгілегенде бет өзі жаңарады */
       const mark = x => x.status + x.offers.filter(f => f.returned).length;
       const check = async () => {
@@ -438,7 +443,7 @@
       h('div', { class: 'card pad stack' },
         h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, t('choice.title')),
           selectable.length > 1 ? h('button', { class: 'link-btn', disabled: !open, onclick: () => { const all = boxes.every(b => b.checked); boxes.forEach(b => { b.checked = !all; }); } }, t('choice.all')) : null),
-        h('p', { class: 'muted small' }, t('choice.hint')),
+        h('p', { class: 'muted' }, t('choice.hint')),
         h('div', { class: 'choices' }, rows),
         open ? null : h('p', { class: 'note' }, icon('info', 16), t('choice.closed')),
         h('div', { class: 'row gap end wrap' }, saveBtn, nextBtn)));
@@ -486,7 +491,7 @@
     const submit = h('button', { type: 'submit', class: 'btn primary wide' }, t('confirm.submit'));
     page.node = h('div', { class: 'page stack' },
       warnBanner(),
-      h('p', { class: 'muted lead' }, t('confirm.lead', { start: hmText(night.start), end: hmText(night.end) })),
+      h('p', { class: 'muted' }, t('confirm.lead', { start: hmText(night.start), end: hmText(night.end) })),
       h('div', { class: 'card pad stack-s' },
         h('h3', { class: 'card-title' }, NL.plural('confirm.chosen', chosen.length)),
         chosen.map(f => h('div', { class: 'mini-book' }, icon('book', 18), h('span', null, h('b', null, f.title), h('span', { class: 'muted small' }, ' · ' + (f.author || ''))))),
@@ -522,9 +527,31 @@
     }
     return {
       title: t('notifs.title'), back: '/', kind: 'reader', navKey: '/notifications',
-      node: h('div', { class: 'page stack' }, r.items.length ? h('div', { class: 'card list-card' }, r.items.map(notifRow)) : NL.empty('notifs.empty', 'night'))
+      node: h('div', { class: 'page' }, notifList(r.items, false, ids => API.call('readerHide', { pairs, ids })))
     };
   });
+  /* Тізімнен өшірілген хабарлама экраннан ғана кетеді, жазбасы серверде қалады */
+  function notifList(items, staff, hide) {
+    const box = h('div', { class: 'stack' });
+    function draw() {
+      if (!items.length) { box.replaceChildren(NL.empty('notifs.empty', 'night')); return; }
+      box.replaceChildren(
+        h('div', { class: 'row between' }, h('span', { class: 'muted' }, NL.plural('notifs.count', items.length)),
+          h('button', { class: 'link-btn', onclick: async () => {
+            if (!await NL.confirmSheet(t('notifs.clearAsk'), t('notifs.clearText'), t('notifs.clearBtn'))) return;
+            try { await hide(); items = []; NL.setUnread(0); draw(); NL.toast(t('notifs.cleared'), 'ok'); } catch (e) { NL.toastErr(e); }
+          } }, t('notifs.clear'))),
+        h('div', { class: 'card list-card' }, items.map(n => h('div', { class: 'notif-row' }, notifRow(n, staff),
+          h('button', { class: 'icon-btn', 'aria-label': t('notifs.remove'), title: t('notifs.remove'), onclick: async e => {
+            e.currentTarget.disabled = true;
+            try { await hide([n.id]); items = items.filter(x => x !== n); } catch (err) { NL.toastErr(err); }
+            draw();
+          } }, icon('x', 18))))));
+    }
+    draw();
+    return box;
+  }
+  NL.notifList = notifList;
   function notifRow(n, staff) {
     return h('a', { class: 'notif' + (n.read ? '' : ' unread') + ' press', href: (staff === true ? '#/staff/order/' : '#/order/') + encodeURIComponent(n.orderId) },
       h('span', { class: 'notif-ic' }, icon('bell', 18)),
@@ -535,6 +562,75 @@
   }
   NL.notifRow = notifRow;
 
+  /* ---------- Тіркелу: тек телефон мен аты-жөні ---------- */
+  const phoneText = p => String(p || '').replace(/^\+7(\d{3})(\d{3})(\d\d)(\d\d)$/, '+7\u00a0$1\u00a0$2\u00a0$3\u00a0$4');
+  NL.phoneText = phoneText;
+  const phoneInput = () => h('input', { class: 'input', type: 'tel', inputmode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: t('acc.phonePh') });
+  function accForm(action, okKey, btnKey, fields, value) {
+    const btn = h('button', { type: 'submit', class: 'btn primary wide' }, t(btnKey));
+    return h('form', { class: 'card pad stack', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      btn.disabled = true;
+      try {
+        NL.Account.save(await API.call(action, Object.assign({ pairs: Store.pairs() }, value())));
+        NL.Push.sync('reader');
+        NL.toast(t(okKey), 'ok');
+        NL.go('/profile');
+      } catch (err) { NL.toastErr(err); btn.disabled = false; }
+    } }, fields, btn);
+  }
+  NL.route('/register', async () => {
+    if (NL.Account.me()) return { redirect: '/profile' };
+    const phone = phoneInput(), name = h('input', { class: 'input', value: Store.get('name', ''), maxLength: 120, autocomplete: 'name', placeholder: t('form.namePh') });
+    return { title: t('acc.new'), back: '/profile', kind: 'reader', navKey: '/profile', node: h('div', { class: 'page stack' },
+      h('p', { class: 'muted' }, t('acc.lead')),
+      accForm('accRegister', 'acc.done', 'acc.submit', [field('acc.phone', phone, null, true), field('form.fullName', name, null, true), h('p', { class: 'muted' }, t('acc.privacy'))],
+        () => ({ phone: phone.value, name: name.value })),
+      h('a', { class: 'btn soft wide', href: '#/login' }, t('acc.haveOne'))) };
+  });
+  NL.route('/login', async () => {
+    if (NL.Account.me()) return { redirect: '/profile' };
+    const phone = phoneInput(), code = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, placeholder: '000000' });
+    return { title: t('acc.login'), back: '/register', kind: 'reader', navKey: '/profile', node: h('div', { class: 'page stack' },
+      h('p', { class: 'muted' }, t('acc.loginLead')),
+      accForm('accLogin', 'acc.welcome', 'acc.loginBtn', [field('acc.phone', phone, null, true), field('acc.code', code, 'acc.codeHint', true)],
+        () => ({ phone: phone.value, code: code.value }))) };
+  });
+  NL.codeSheet = (r, textKey) => NL.sheet(h('div', { class: 'stack' }, h('h3', { class: 'sheet-title' }, t('acc.codeTitle')),
+    h('div', { class: 'big-number' }, r.code.slice(0, 3) + ' ' + r.code.slice(3)), h('p', { class: 'muted' }, t(textKey, { min: r.minutes }))));
+  function accountCard() {
+    const me = NL.Account.me();
+    if (!me) {
+      return h('div', { class: 'card pad stack' }, h('h3', { class: 'card-title' }, icon('user', 20), t('acc.new')),
+        h('p', { class: 'muted' }, t('acc.lead')),
+        h('a', { class: 'btn primary wide', href: '#/register' }, t('acc.submit')),
+        h('a', { class: 'btn soft wide', href: '#/login' }, t('acc.haveOne')));
+    }
+    const leave = () => { NL.Push.off('reader', true); NL.Account.drop(); NL.setUnread(0); NL.refresh(); };
+    const row = (ic, key, fn) => h('button', { class: 'list-row press', onclick: fn }, icon(ic, 20), h('span', null, t(key)), icon('chevron', 18));
+    return h('div', { class: 'card list-card' },
+      h('div', { class: 'list-row' }, h('span', { class: 'avatar' }, me.name.slice(0, 1)),
+        h('div', { class: 'grow' }, h('b', null, me.name), h('div', { class: 'muted small' }, phoneText(me.phone)))),
+      row('edit', 'acc.edit', () => {
+        const name = h('input', { class: 'input', value: me.name, maxLength: 120, autocomplete: 'name' });
+        const close = NL.sheet(h('form', { class: 'stack', onsubmit: async e => {
+          e.preventDefault();
+          try { NL.Account.save(await API.call('accSave', { name: name.value })); close(); NL.refresh(); } catch (err) { NL.toastErr(err); }
+        } }, h('h3', { class: 'sheet-title' }, t('acc.edit')), field('form.fullName', name, null, true), h('button', { type: 'submit', class: 'btn primary wide' }, t('common.save'))));
+      }),
+      row('phone', 'acc.other', async () => { try { NL.codeSheet(await API.call('accCode'), 'acc.codeText'); } catch (e) { NL.toastErr(e); if (e.code === 'acc_expired') NL.refresh(); } }),
+      row('logout', 'acc.logout', async () => {
+        if (!await NL.confirmSheet(t('acc.logoutAsk'), t('acc.logoutText'), t('acc.logoutBtn'))) return;
+        try { await API.call('accLogout'); } catch (e) { NL.toastErr(e); return; }
+        leave();
+      }),
+      row('trash', 'acc.delete', async () => {
+        if (!await NL.confirmSheet(t('acc.deleteAsk'), t('acc.deleteText'), t('acc.deleteBtn'), true)) return;
+        try { await API.call('accDelete'); } catch (e) { NL.toastErr(e); return; }
+        leave(); NL.toast(t('acc.deleted'), 'ok');
+      }));
+  }
+
   /* ---------- Профиль ---------- */
   NL.route('/profile', async () => {
     const th = Store.get('theme', 'auto');
@@ -542,6 +638,7 @@
       class: v === cur ? 'on' : '', onclick: () => { on(v); NL.refresh(); }
     }, ic ? icon(ic, 18) : null, label)));
     const nodes = [
+      accountCard(),
       h('div', { class: 'card pad stack' },
         h('h3', { class: 'card-title' }, icon('globe', 20), t('profile.language')),
         seg([['kk', t('lang.full.kk')], ['ru', t('lang.full.ru')], ['en', t('lang.full.en')]], NL.getLang(), NL.setLang)),
@@ -558,7 +655,7 @@
         h('a', { class: 'list-row press', href: '#/find' }, icon('hash', 20), h('span', null, t('chip.find')), h('span'), icon('chevron', 18)),
         h('a', { class: 'list-row press', href: '#/staff/login' }, icon('key', 20), h('span', null, t('profile.staff')), h('span'), icon('chevron', 18)))
     ];
-    if (Store.pairs().length) {
+    if (Store.pairs().length && !NL.Account.me()) {
       nodes.push(h('button', { class: 'btn ghost', onclick: async () => {
         if (await NL.confirmSheet(t('profile.forgetTitle'), t('profile.forgetText'), t('profile.forgetBtn'), true)) {
           NL.Push.off('reader', true); Store.set('pairs', []); NL.setUnread(0); NL.refresh();

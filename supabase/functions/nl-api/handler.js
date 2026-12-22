@@ -10,13 +10,13 @@
  * Кітапхана қоры мұнда жоқ: кітапханашы әдебиетті өз каталогынан іздеп, мәліметін не скринін ғана жібереді.
  * Уақыт тек сервер сағатымен (Date.now()) есептеледі.
  */
-import { createCore, NL_SCHEMA, NL_WRITE_ACTIONS } from './core.js';
+import { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NLPhone } from './core.js';
 import { encrypt, endpointOk, unb64u, vapidHeader, vapidKeys } from './push.js';
 
 const T = name => 'nl_' + name.toLowerCase();
 const Q = c => '"' + c + '"';
 export const KEYS = { Settings: 'key', Users: 'id', Sessions: 'token', Orders: 'id', Requests: null, Offers: 'id',
-  Notifications: 'id', Log: null };
+  Notifications: 'id', Readers: 'id', ReaderSessions: 'token', Log: null };
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 /* Шабуылдан қорғаныс шектері. Кітапхана Wi-Fi желісінде бәрінің IP мекенжайы ортақ болуы мүмкін,
@@ -27,10 +27,13 @@ export const LIMITS = {
   loginAll: { max: 100, ms: HOUR },        // бір логинге барлық IP-ден қате құпиясөз
   orderTicket: { max: 5, ms: DAY },        // бір билеттен тапсырыс
   orderIp: { max: 40, ms: HOUR },          // бір IP-ден тапсырыс
+  accPhone: { max: 5, ms: 15 * MIN },      // бір телефонға қате код
+  accIp: { max: 40, ms: 15 * MIN },        // бір IP-ден қате код
+  registerIp: { max: 30, ms: HOUR },       // бір IP-ден тіркелу
   lookupIp: { max: 60, ms: 15 * MIN }      // бір IP-ден қате «нөмір + билет» жұбы
 };
 const BACKUP_KEEP = 30;
-const BACKUP_TABLES = ['Settings', 'Users', 'Orders', 'Requests', 'Offers', 'Notifications', 'Log'];
+const BACKUP_TABLES = ['Settings', 'Users', 'Orders', 'Requests', 'Offers', 'Notifications', 'Readers', 'Log'];
 const IMAGE_MAX = 1_200_000;       // скриннің ең үлкен көлемі, байт
 const IMAGE_KEEP = 60 * DAY;       // тапсырыс жабылған соң скрин осынша сақталады
 const PUSH_PER_TARGET = 10;        // бір тапсырысқа не қызметкерге ең көп құрылғы
@@ -60,7 +63,9 @@ export function schemaSQL() {
   /* Жүктелген скриндер тізімі: ескілерін тазалау үшін. Файлдардың өзі жабық қоймада */
   out.push(`create table if not exists nl_images (name text primary key, "orderId" text not null, "createdAt" bigint not null);`);
   lockDown('nl_images');
-  /* Push жазылымдары. target: order:<тапсырыс> не user:<қызметкер> */
+  out.push(`create unique index if not exists nl_readers_phone on nl_readers (phone);`);
+  out.push(`create index if not exists nl_orders_reader on nl_orders ("readerId") where "readerId" <> '';`);
+  /* Push жазылымдары. target: order:<тапсырыс>, reader:<тіркелген оқырман> не user:<қызметкер> */
   out.push(`create table if not exists nl_push (endpoint text not null, target text not null, p256dh text not null,
     auth text not null, lang text not null, "createdAt" bigint not null, primary key (endpoint, target));`);
   out.push(`create index if not exists nl_push_target on nl_push (target);`);
@@ -94,7 +99,7 @@ const isoDay = ms => new Date(ms).toISOString().slice(0, 10);
  * Әр әрекетке қай кестенің қай жолдары керек: { Кесте: [шарт, параметрлер, қосымша] }.
  * true — кесте толық жүктеледі (тек шағын кестелер үшін).
  */
-function plan(action, d, token, now) {
+function plan(action, d, token, now, accHash) {
   const staff = { Settings: true, Users: true, Sessions: ['token = $1', [token]] };
   const byOrder = ids => {
     const sub = `"orderId" in (select id from nl_orders where ${DIG} ${IN(1)})`;
@@ -105,19 +110,38 @@ function plan(action, d, token, now) {
     (select "orderId" from nl_offers where selected = '1' and returned <> '1')`;
   const withHeld = o => ({ Orders: [`${DIG} ${IN(1)} or (${HOLD})`, o.Orders[1]], Requests: o.Requests,
     Offers: [`${o.sub} or (selected = '1' and returned <> '1' and "orderId" in (select id from nl_orders where ${HOLD}))`, o.Offers[1]] });
+  /* Тапсырыс иесінің телефоны (тіркелген болса) */
+  const owners = (w, p) => ({ Readers: [`id in (select "readerId" from nl_orders where ${w})`, p] });
+  const acc = { ReaderSessions: ['token = $1', [accHash || '']], Readers: ['id in (select "readerId" from nl_readersessions where token = $1)', [accHash || '']] };
+  const phone = NLPhone(d.phone);
   const toShelf = `status = 'returned_to_shelf' and id in (select "orderId" from nl_offers where selected = '1' and returned <> '1')`;
 
   switch (action) {
-    case 'status': case 'createOrder': case 'logout':
+    case 'status': case 'logout': case 'accLogout':
       return { Settings: true };
+    case 'createOrder':
+      return { Settings: true, ...acc };
+    case 'accSync': case 'accSave': case 'accCode': case 'accDelete':
+      return { Settings: true, ...acc, Orders: [`"readerId" <> '' and "readerId" in (select "readerId" from nl_readersessions where token = $1)`, [accHash || '']] };
+    case 'accRegister': case 'accLogin': {
+      const ids = (Array.isArray(d.pairs) ? d.pairs.slice(0, 30) : []).map(p => digits(p && p.orderId)).filter(x => x.length >= 5);
+      return { Settings: true, Readers: ['phone = $1', [phone]], ReaderSessions: ['false', []],
+        Orders: [`${DIG} ${IN(1)} or ("readerId" <> '' and "readerId" in (select id from nl_readers where phone = $2))`, [J(ids), phone]] };
+    }
+    case 'staffReaders': {
+      const q = String(d.q || '').trim().slice(0, 60), g = digits(q), like = q.toLowerCase().replace(/[\\%_]/g, '\\$&');
+      return { ...staff, Readers: g.length >= 4 ? ['position($1 in phone) > 0 or position($2 in phone) > 0', [g, g.replace(/^8/, '+7')], 'order by name limit 20'] : ['lower(name) like $1', ['%' + like + '%'], 'order by name limit 20'] };
+    }
+    case 'staffReaderCode':
+      return { ...staff, Readers: ['id = $1', [String(d.id || '')]] };
     case 'login':
       return { Settings: true, Users: true };
-    case 'readerOrders': case 'readerNotifications': case 'readerMarkRead':
+    case 'readerOrders': case 'readerNotifications': case 'readerMarkRead': case 'readerHide':
     case 'readerSelect': case 'readerConfirm': {
       const pairs = Array.isArray(d.pairs) ? d.pairs.slice(0, 30) : [d];
       const ids = pairs.map(p => digits(p && p.orderId)).filter(x => x.length >= 5);
       const o = byOrder(ids);
-      if (action === 'readerNotifications' || action === 'readerMarkRead') {
+      if (['readerNotifications', 'readerMarkRead', 'readerHide'].includes(action)) {
         return { Settings: true, Orders: o.Orders, Notifications: [`audience = 'reader' and ${o.sub}`, [J(ids)]] };
       }
       return { Settings: true, Orders: o.Orders, Requests: o.Requests, Offers: o.Offers, ...(action === 'readerConfirm' ? withHeld(o) : {}) };
@@ -131,7 +155,7 @@ function plan(action, d, token, now) {
     }
     case 'getOrder': case 'saveOffers': case 'transition': case 'returnItems': {
       const ids = [digits(d.orderId)].filter(x => x.length >= 5), o = byOrder(ids);
-      return { ...staff, ...withHeld(o), Log: [o.sub, [J(ids)]] };
+      return { ...staff, ...withHeld(o), ...owners(`${DIG} ${IN(1)}`, [J(ids)]), Log: [o.sub, [J(ids)]] };
     }
     case 'tonight': {
       const w = `"visitDate" >= $1 and status in ('confirmed','ready','issued')`, p = [isoDay(now - 2 * DAY)];
@@ -139,9 +163,9 @@ function plan(action, d, token, now) {
     }
     case 'returnList': case 'markReturned': {
       const w = `status = 'issued' or (${toShelf})`;
-      return { ...staff, Orders: [w, []], Offers: [`"orderId" in (select id from nl_orders where ${w})`, []] };
+      return { ...staff, Orders: [w, []], ...owners(`status = 'issued'`, []), Offers: [`"orderId" in (select id from nl_orders where ${w})`, []] };
     }
-    case 'staffNotifications': case 'staffMarkRead':
+    case 'staffNotifications': case 'staffMarkRead': case 'staffHide':
       return { ...staff, Notifications: [`audience = 'staff'`, [], `order by nullif("createdAt", '')::numeric desc limit 300`] };
     case 'log': {
       const f = logFilter(d);
@@ -286,7 +310,7 @@ export function createHandler({ tx, env }) {
   async function run(q, req, extra) {
     const action = String(req.action || ''), d = req.data || {}, token = String(req.token || ''), now = Date.now();
     if (NL_WRITE_ACTIONS.includes(action)) await lock(q);
-    const data = await load(q, plan(action, d, token, now));
+    const data = await load(q, plan(action, d, token, now, d.acc ? env.sha256(String(d.acc)) : ''));
     const ops = [];
     const result = makeCore(data, ops, extra || {}).handle({ action, data: d, token });
     if (result.detail) { console.error(action, result.detail); delete result.detail; }
@@ -341,7 +365,37 @@ export function createHandler({ tx, env }) {
         const st = await rateHit(q, k, LIMITS.lookupIp, now, wrong);
         if (st.n > LIMITS.lookupIp.max) return blocked(st, now);
       }
-      if (push && result.ok) return await subscribe(q, d, result.data.orders.map(o => 'order:' + o.id));
+      if (push && result.ok) {
+        /* Тіркелген оқырманның құрылғысы оның барлық тапсырысы бойынша хабар алады */
+        const own = d.acc ? await q('select "readerId" as id from nl_readersessions where token = $1 and "expiresAt"::numeric > $2', [env.sha256(String(d.acc)), now]) : [];
+        return await subscribe(q, d, result.data.orders.map(o => 'order:' + o.id).concat(own.map(x => 'reader:' + x.id)));
+      }
+      return result;
+    });
+  }
+
+  /* ---------- Тіркелген оқырман: шектеулермен ---------- */
+  async function accountAction(req, ip) {
+    const now = Date.now(), a = req.action, d = req.data;
+    return tx(async q => {
+      if (a === 'accLogin') {
+        const keys = [[rk('accPhone', NLPhone(d.phone)), LIMITS.accPhone], [rk('accIp', ip), LIMITS.accIp]];
+        for (const [k, rule] of keys) { const st = await rateHit(q, k, rule, now, 1); if (st.n > rule.max) return blocked(st, now); }
+        const { result, data } = await run(q, req);
+        if (result.ok) {
+          for (const [k] of keys) await q('update nl_rate set n = greatest(n - 1, 0) where key = $1', [k]);
+          if (data.ReaderSessions.length === 1) await q(`delete from nl_push where target = $1 and not exists
+            (select 1 from nl_readersessions where "readerId" = $2 and token <> $3)`, ['reader:' + result.data.account.id, result.data.account.id, data.ReaderSessions[0].token]);
+        }
+        return result;
+      }
+      if (a === 'accRegister') {
+        const st = await rateHit(q, rk('registerIp', ip), LIMITS.registerIp, now, 1);
+        if (st.n > LIMITS.registerIp.max) return blocked(st, now);
+      }
+      const own = a === 'accDelete' ? await q('select "readerId" as id from nl_readersessions where token = $1', [env.sha256(String(d.acc || ''))]) : [];
+      const { result } = await run(q, req);
+      if (result.ok && own.length) await q('delete from nl_push where target = $1', ['reader:' + own[0].id]);
       return result;
     });
   }
@@ -413,13 +467,14 @@ export function createHandler({ tx, env }) {
     /* Endpoint — болжауға келмейтін ұзын мекенжай, сондықтан оны білген құрылғы ғана өшіре алады */
     pushOff: req => tx(async q => {
       await q(`delete from nl_push where endpoint = $1 and target like $2`, [String(req.data.endpoint || ''), req.data.scope === 'staff' ? 'user:%' : 'order:%']);
+      if (req.data.scope !== 'staff') await q(`delete from nl_push where endpoint = $1 and target like 'reader:%'`, [String(req.data.endpoint || '')]);
       return { ok: true, data: { ok: true } };
     })
   };
   async function deliver(S, s, message) {
     const body = await encrypt(J(message), s.p256dh, s.auth);
     return env.fetch(s.endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10000), headers: {
-      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', TTL: '43200', Urgency: 'high',
+      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', TTL: message.key === 'n_return_soon' ? '3600' : '43200', Urgency: 'high',
       Authorization: await vapidHeader(s.endpoint, { publicKey: S.vapidPublic, privateKey: S.vapidPrivate }, env.site, Date.now()) } });
   }
   /* Орнатудан кейінгі тексеріс (scripts/check-live.mjs): скрин қоймасы мен push. Тапсырыстарға тимейді */
@@ -439,14 +494,18 @@ export function createHandler({ tx, env }) {
   async function sendPush(list) {
     const wanted = list.filter(pushWanted);
     if (!wanted.length) return;
-    const { S, subs } = await tx(async q => {
+    const { S, subs, owner } = await tx(async q => {
       const S = {}; (await q(`select key, value from nl_settings where key in ('vapidPublic', 'vapidPrivate', 'acceptEnd')`, [])).forEach(r => { S[r.key] = r.value; });
+      const orders = [...new Set(wanted.filter(n => n.audience === 'reader').map(n => n.orderId))], owner = {};
+      (await q(`select id, "readerId" from nl_orders where "readerId" <> '' and id ${IN(1)}`, [J(orders)])).forEach(o => { owner[o.id] = 'reader:' + o.readerId; });
       const subs = await q(`select * from nl_push where target ${IN(1)} or ($2 = '1' and target in (select 'user:' || id from nl_users where active = '1'))`,
-        [J(wanted.filter(n => n.audience === 'reader').map(n => 'order:' + n.orderId)), wanted.some(n => n.audience === 'staff') ? '1' : '0']);
-      return { S, subs };
+        [J(orders.map(id => 'order:' + id).concat(Object.values(owner))), wanted.some(n => n.audience === 'staff') ? '1' : '0']);
+      return { S, subs, owner };
     });
     if (!S.vapidPublic) return;
-    const jobs = wanted.flatMap(n => subs.filter(s => (n.audience === 'staff' ? s.target.startsWith('user:') : s.target === 'order:' + n.orderId)).map(s => ({ n, s })));
+    /* Бір құрылғы тапсырыс бойынша да, тіркелгі бойынша да жазылса, хабар бір рет барады */
+    const jobs = wanted.flatMap(n => [...new Map(subs.filter(s => (n.audience === 'staff' ? s.target.startsWith('user:')
+      : s.target === 'order:' + n.orderId || s.target === owner[n.orderId])).map(s => [s.endpoint, { n, s }])).values()]);
     const dead = new Set();
     const one = async ({ n, s }) => {
       try {
@@ -588,6 +647,7 @@ export function createHandler({ tx, env }) {
       if (Object.hasOwn(backup, action)) return await backup[action](req);
       if (action === 'login') return await login(req, ip);
       if (action === 'createOrder') return await createOrder(req, ip);
+      if (/^acc[A-Z]/.test(action)) return await accountAction(req, ip);
       if (/^reader/.test(action)) return await withImages(await reader(req, ip));
       return await withImages(await tx(async q => {
         const extra = {};
