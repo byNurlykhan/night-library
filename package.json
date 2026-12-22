@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-core.mjs",
-    "test": "node scripts/build-core.mjs && node tests/api.test.mjs && node tests/scale.test.mjs"
+    "test": "node scripts/build-core.mjs && node scripts/check-dict.mjs && node tests/push.test.mjs && node tests/sw.test.mjs && node tests/api.test.mjs && node tests/restore.test.mjs"
   },
-  "devDependencies": { "@electric-sql/pglite": "^0.3.0" }
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  }
 }

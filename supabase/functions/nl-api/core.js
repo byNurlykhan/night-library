@@ -17,8 +17,7 @@ var NL_SCHEMA = {
     'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note'],
   Requests: ['orderId', 'n', 'title', 'author', 'year', 'language', 'subject', 'isbn', 'comment'],
   Offers: ['id', 'orderId', 'n', 'catalogId', 'kind', 'title', 'author', 'year', 'shelf', 'note',
-    'selected', 'returned'],
-  Catalog: ['id', 'title', 'author', 'year', 'isbn', 'language', 'subject', 'shelf', 'reservedBy'],
+    'selected', 'returned', 'image'],
   Notifications: ['id', 'audience', 'orderId', 'key', 'params', 'createdAt', 'readBy'],
   Log: ['ts', 'time', 'actorType', 'actor', 'orderId', 'action', 'fromStatus', 'toStatus', 'details']
 };
@@ -77,7 +76,7 @@ function NLError(code, params) {
 }
 
 /**
- * host: { now(), db, sha256(str), kdf(salt, pass, iterations), uuid(), lock(fn), logTotal?, catalogStats? }
+ * host: { now(), db, sha256(str), kdf(salt, pass, iterations), uuid(), lock(fn), logTotal? }
  * db:   { read(sheet), append(sheet,obj), appendMany(sheet,arr), update(sheet,key,val,patch),
  *         updateMany(sheet,key,patchesByKey), removeWhere(sheet,key,val), replaceAll(sheet,arr) }
  */
@@ -224,10 +223,22 @@ function createCore(host) {
     log(actorType, actor, o.id, action, from, to, details);
     notify('reader', o.id, notifKey || 'n_status', { orderId: o.id, from: from, to: to });
   }
-  function release(orderId) {
-    var patches = {};
-    db.read('Catalog').forEach(function (c) { if (c.reservedBy === orderId) patches[c.id] = { reservedBy: '' }; });
-    if (Object.keys(patches).length) db.updateMany('Catalog', 'id', patches);
+  /* Қор платформада жоқ. Бір дананы екі адамға бермеу үшін басқа тапсырыстарда ұсталып тұрған
+     әдебиетпен салыстырамыз: инвентарлық нөмірі бірдей болса, дәл сол дана (exact), шифры ғана бірдей
+     болса, басқа дана болуы мүмкін, сондықтан кітапханашыға ескерту ғана шығады. */
+  function code(v) { return String(v || '').toLowerCase().replace(/\s+/g, ''); }
+  function heldBy(f, orderId) {
+    var inv = code(f.catalogId), shelf = code(f.shelf), hit = null, on = {};
+    if (!inv && !shelf) return null;
+    db.read('Orders').forEach(function (o) {
+      if (['confirmed', 'ready', 'issued', 'returned_to_shelf'].indexOf(o.status) >= 0) on[o.id] = 1;
+    });
+    db.read('Offers').forEach(function (x) {
+      if (x.orderId === orderId || !on[x.orderId] || String(x.selected) !== '1' || String(x.returned) === '1') return;
+      if (inv && code(x.catalogId) === inv) hit = { id: x.orderId, exact: true };
+      else if (!hit && shelf && code(x.shelf) === shelf && !(inv && code(x.catalogId))) hit = { id: x.orderId, exact: false };
+    });
+    return hit;
   }
 
   function orderView(o, staff) {
@@ -245,7 +256,7 @@ function createCore(host) {
       }),
       offers: offers.map(function (f) {
         var x = { id: f.id, n: Number(f.n), kind: f.kind, title: f.title, author: f.author, year: f.year,
-          shelf: f.shelf, note: f.note, selected: f.selected === '1' || f.selected === 1 || f.selected === true };
+          shelf: f.shelf, note: f.note, image: f.image || '', selected: f.selected === '1' || f.selected === 1 || f.selected === true };
         if (staff) { x.catalogId = f.catalogId; x.returned = String(f.returned) === '1'; }
         return x;
       })
@@ -317,7 +328,7 @@ function createCore(host) {
     return {
       serverNow: now(), utcOffset: Number(S.utcOffset || 5), accept: acceptState(now()),
       night: { start: S.nightStart, end: S.nightEnd, slots: slots(), dates: visitDates() },
-      maxItems: Number(S.maxItems) || 5
+      maxItems: Number(S.maxItems) || 5, pushKey: S.vapidPublic || ''
     };
   };
 
@@ -397,17 +408,9 @@ function createCore(host) {
     need(chosen.length > 0, 'nothing_selected');
 
     /* Бір әдебиетті екі оқырман бір уақытта брондай алмайды */
-    var cat = {};
-    db.read('Catalog').forEach(function (c) { cat[c.id] = c; });
-    var conflicts = [], patches = {};
-    chosen.forEach(function (f) {
-      if (!f.catalogId || !cat[f.catalogId]) return;
-      var c = cat[f.catalogId];
-      if (c.reservedBy && c.reservedBy !== o.id) conflicts.push(f.title);
-      else patches[c.id] = { reservedBy: o.id };
-    });
+    var conflicts = chosen.filter(function (f) { var x = heldBy(f, o.id); return x && x.exact; })
+      .map(function (f) { return f.title; });
     need(conflicts.length === 0, 'item_reserved', { titles: conflicts.join(', ') });
-    if (Object.keys(patches).length) db.updateMany('Catalog', 'id', patches);
 
     applySelection(o, ids);
     db.update('Orders', 'id', o.id, { readerName: name, visitDate: d.visitDate, visitTime: d.visitTime });
@@ -496,10 +499,7 @@ function createCore(host) {
     var o = findOrder(d.orderId);
     need(o, 'order_not_found');
     var v = orderView(o, true);
-    /* Бронь күйін көрсету үшін */
-    var cat = {};
-    db.read('Catalog').forEach(function (c) { cat[c.id] = c.reservedBy; });
-    v.offers.forEach(function (f) { if (f.catalogId) f.reservedBy = cat[f.catalogId] || ''; });
+    v.offers.forEach(function (f) { f.heldBy = heldBy(f, o.id); });
     return v;
   };
 
@@ -508,11 +508,18 @@ function createCore(host) {
     var o = findOrder(d.orderId);
     need(o, 'order_not_found');
     need(['new', 'processing', 'awaiting_choice'].indexOf(o.status) >= 0, 'bad_status');
+    var asked = {};
+    db.read('Requests').forEach(function (r) { if (r.orderId === o.id) asked[Number(r.n)] = r; });
+    var imageRe = new RegExp('^' + digits(o.id) + '/[0-9a-f]{32}\\.jpg$');
     var rows = (d.offers || []).slice(0, 60).map(function (f) {
+      f = f || {};
+      var image = imageRe.test(String(f.image || '')) ? String(f.image) : '';
+      /* Тек скрин жіберілсе, атауы оқырманның сұранысынан алынады */
+      var title = str(f.title, 300) || (image && asked[Number(f.n)] ? asked[Number(f.n)].title : '');
       var kind = ['found', 'alternative', 'notfound'].indexOf(f.kind) >= 0 ? f.kind : 'found';
       return { id: host.uuid(), orderId: o.id, n: Number(f.n) || 0, catalogId: str(f.catalogId, 60), kind: kind,
-        title: str(f.title, 300), author: str(f.author, 200), year: str(f.year, 10), shelf: str(f.shelf, 80),
-        note: str(f.note, 500), selected: '0', returned: '0' };
+        title: title, author: str(f.author, 200), year: str(f.year, 10), shelf: str(f.shelf, 80),
+        note: str(f.note, 500), selected: '0', returned: '0', image: image };
     }).filter(function (f) { return f.title; });
     if (d.send) need(rows.length > 0, 'offers_empty');
     db.removeWhere('Offers', 'orderId', o.id);
@@ -539,7 +546,6 @@ function createCore(host) {
     var note = str(d.note, 500);
     if (note) db.update('Orders', 'id', o.id, { note: note });
     setStatus(o, d.to, 'staff', u.name, 'set_' + d.to, note);
-    if (d.to === 'completed' || d.to === 'cancelled') release(o.id);
     if (d.to === 'returned_to_shelf') notify('staff', o.id, 'n_return_needed', { orderId: o.id });
     return H.getOrder({ orderId: o.id }, ctx);
   };
@@ -584,26 +590,12 @@ function createCore(host) {
     var o = byId('Orders', f.orderId);
     need(o && o.status === 'returned_to_shelf', 'bad_status');
     db.update('Offers', 'id', f.id, { returned: '1' });
-    if (f.catalogId) {
-      var c = byId('Catalog', f.catalogId);
-      if (c && c.reservedBy === o.id) db.update('Catalog', 'id', c.id, { reservedBy: '' });
-    }
     log('staff', u.name, o.id, 'item_returned', o.status, o.status, { title: f.title, shelf: f.shelf });
     var left = db.read('Offers').filter(function (x) {
       return x.orderId === o.id && String(x.selected) === '1' && String(x.returned) !== '1';
     }).length;
     if (!left) log('staff', u.name, o.id, 'all_returned', o.status, o.status, '');
     return H.returnList({}, ctx);
-  };
-
-  H.catalogSearch = function (d, ctx) {
-    staffAuth(ctx.token);
-    /* Кандидаттарды Postgres таңдайды, мұнда олар дәлдігіне қарай реттеледі */
-    return { items: NLCatalog.searchLocal(db.read('Catalog'), str(d.q, 200), Math.min(Number(d.limit) || 20, 50)) };
-  };
-  H.catalogStats = function (d, ctx) {
-    staffAuth(ctx.token);
-    return host.catalogStats;
   };
 
   H.staffNotifications = function (d, ctx) {
@@ -746,7 +738,6 @@ function createCore(host) {
       orders.forEach(function (o) {
         if (o.status === 'awaiting_choice') {
           setStatus(o, 'cancelled', 'system', 'system', 'auto_cancel', '', 'n_auto_cancel');
-          release(o.id);
           done.cancelled++;
         } else if (o.status === 'new' || o.status === 'processing') {
           db.update('Orders', 'id', o.id, { workDate: nd, deferredCount: (Number(o.deferredCount) || 0) + 1 });
@@ -807,128 +798,11 @@ function createCore(host) {
     tick: function () { return host.lock(function () { loadSettings(); return tick(); }); },
     ensureAdmin: function (l, p, n) { loadSettings(); return ensureAdmin(l, p, n); },
     loadSettings: loadSettings,
-    /* handler.js ішіндегі SQL-мен орындалатын әрекеттерге (қор, көшірме) керек бөліктер */
+    /* handler.js ішіндегі SQL-мен орындалатын әрекеттерге (көшірме, сурет, push) керек бөліктер */
     staff: function (token, adminOnly) { loadSettings(); return staffAuth(token, adminOnly); },
     log: log,
     setSetting: setSetting
   };
 }
 
-/*
- * Түнгі кітапхана — қор модулі: жуық іздеу және кестені ішкі пішімге келтіру.
- * Қор тек файлдан жүктеледі. Кітапхананың электрондық каталогына тікелей қосылу әдейі жоқ:
- * кітапхана базасы кибершабуылдан қорғалу үшін сыртқа ашылмайды.
- */
-var NLCatalog = (function () {
-  /* Қазақ әріптерін орыс/латын баламасына жақындатамыз, сонда «Әуезов» пен «Ауэзов» бір-біріне жақын болады */
-  var MAP = { 'ә': 'а', 'і': 'и', 'ң': 'н', 'ғ': 'г', 'ү': 'у', 'ұ': 'у', 'қ': 'к', 'ө': 'о', 'һ': 'х',
-    'ё': 'е', 'э': 'е', 'й': 'и', 'ы': 'и', 'ъ': '', 'ь': '' };
-
-  function normalize(s) {
-    s = String(s || '').toLowerCase();
-    var out = '';
-    for (var i = 0; i < s.length; i++) {
-      var ch = s.charAt(i);
-      out += MAP.hasOwnProperty(ch) ? MAP[ch] : ch;
-    }
-    return out.replace(/[^0-9a-zа-я]+/g, ' ').trim();
-  }
-  function tokens(s) { return normalize(s).split(' ').filter(function (t) { return t.length > 0; }); }
-
-  /* Шектелген Левенштейн қашықтығы */
-  function lev(a, b, max) {
-    if (Math.abs(a.length - b.length) > max) return max + 1;
-    var prev = [], cur = [], i, j;
-    for (j = 0; j <= b.length; j++) prev[j] = j;
-    for (i = 1; i <= a.length; i++) {
-      cur = [i];
-      var best = i;
-      for (j = 1; j <= b.length; j++) {
-        var cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
-        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
-        if (cur[j] < best) best = cur[j];
-      }
-      if (best > max) return max + 1;
-      prev = cur;
-    }
-    return prev[b.length];
-  }
-
-  function tokenScore(q, words) {
-    var best = 0;
-    for (var i = 0; i < words.length; i++) {
-      var w = words[i];
-      if (w === q) return 1;
-      if (w.indexOf(q) === 0 && q.length >= 2) best = Math.max(best, 0.9);
-      else if (q.length >= 3 && w.indexOf(q) > 0) best = Math.max(best, 0.7);
-      else if (q.length >= 4) {
-        var max = q.length <= 5 ? 1 : 2;
-        var cmp = w.length > q.length + 2 ? w.slice(0, q.length + 1) : w;
-        var d = lev(q, cmp, max);
-        if (d <= max) best = Math.max(best, 0.75 - d * 0.15);
-      }
-    }
-    return best;
-  }
-
-  function searchLocal(rows, q, limit) {
-    var qt = tokens(q), qd = String(q || '').replace(/[^0-9xX]/g, '');
-    if (!qt.length) return [];
-    var res = [];
-    rows.forEach(function (r) {
-      var isbn = String(r.isbn || '').replace(/[^0-9xX]/g, '');
-      var score = 0;
-      if (qd.length >= 8 && isbn && isbn.indexOf(qd) >= 0) score = 10;
-      else {
-        var words = tokens(r.title + ' ' + r.author);
-        var sum = 0, hit = 0;
-        qt.forEach(function (t) { var s = tokenScore(t, words); sum += s; if (s > 0) hit++; });
-        if (hit === 0 || hit < Math.ceil(qt.length * 0.6)) return;
-        score = sum / qt.length;
-        if (normalize(r.title).indexOf(normalize(q)) >= 0) score += 0.5;
-      }
-      res.push({ score: score, item: r });
-    });
-    res.sort(function (a, b) { return b.score - a.score; });
-    return res.slice(0, limit || 20).map(function (x) {
-      var r = x.item;
-      return { id: r.id, title: r.title, author: r.author, year: r.year, isbn: r.isbn, language: r.language,
-        subject: r.subject, shelf: r.shelf, reservedBy: r.reservedBy || '', score: Math.round(x.score * 100) / 100 };
-    });
-  }
-
-  /*
-   * Postgres-тегі іздеу кілті (nl_catalog.search бағаны). Кирилл әріптері латынға бірге-бір ауысады:
-   * pg_trgm кеңейтімі дерекқор локаліне тәуелсіз жұмыс істейді.
-   */
-  var LAT = { 'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'j', 'з': 'z', 'и': 'i', 'к': 'k',
-    'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'h',
-    'ц': 'c', 'ч': 'x', 'ш': 'w', 'щ': 'w', 'ю': 'y', 'я': 'q' };
-  function key(s) {
-    return normalize(s).split('').map(function (ch) { return LAT[ch] || ch; }).join('');
-  }
-  function isbnDigits(s) { return String(s || '').replace(/[^0-9xX]/g, '').toLowerCase(); }
-  function searchKey(r) { return (key(r.title + ' ' + r.author) + ' ' + isbnDigits(r.isbn)).trim(); }
-
-  /* CSV не Sheets кестесін ішкі пішімге келтіру. aliases сөздіктен келеді: { title: ['атауы','название',...] } */
-  function mapTable(table, aliases) {
-    var head = (table[0] || []).map(function (h) { return normalize(h); });
-    var fields = ['id', 'title', 'author', 'year', 'isbn', 'language', 'subject', 'shelf'];
-    var idx = {};
-    fields.forEach(function (f) {
-      var names = [f].concat(aliases[f] || []).map(normalize);
-      for (var i = 0; i < head.length; i++) if (names.indexOf(head[i]) >= 0) { idx[f] = i; break; }
-    });
-    if (idx.title == null) return [];
-    return table.slice(1).map(function (row) {
-      var o = {};
-      fields.forEach(function (f) { o[f] = idx[f] == null ? '' : String(row[idx[f]] == null ? '' : row[idx[f]]).trim(); });
-      return o;
-    }).filter(function (o) { return o.title; });
-  }
-
-  return { normalize: normalize, key: key, isbnDigits: isbnDigits, searchKey: searchKey,
-    searchLocal: searchLocal, mapTable: mapTable };
-})();
-
-export { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NL_DEFAULTS, NLCatalog };
+export { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NL_DEFAULTS };

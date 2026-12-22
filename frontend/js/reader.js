@@ -91,25 +91,11 @@
           b.year ? h('span', null, icon('calendar', 16), b.year) : null,
           b.shelf ? h('span', null, icon('pin', 16), b.shelf) : null),
         b.note ? h('p', { class: 'muted small' }, b.note) : null,
+        NL.thumb(b.imageUrl),
         opts.actions ? h('div', { class: 'book-actions' }, opts.actions) : null));
   };
 
-  NL.notifText = function (n) {
-    const p = Object.assign({ id: n.orderId, end: endText() }, n.params || {});
-    if (p.date) p.date = NL.fmtDay(p.date, true);
-    if (p.time) p.time = hmText(p.time);
-    switch (n.key) {
-      case 'n_status': return t('notif.status.' + p.to, p);
-      case 'n_deferred': return t('notif.deferred', p);
-      case 'n_auto_cancel': return t('notif.autoCancel', p);
-      case 'n_auto_return': return t('notif.autoReturn', p);
-      case 'n_new_request': return t('notif.newRequest', p);
-      case 'n_reader_selected': return t('notif.readerSelected', p);
-      case 'n_reader_confirmed': return t('notif.readerConfirmed', p);
-      case 'n_return_needed': return t('notif.returnNeeded', p);
-      default: return n.key;
-    }
-  };
+  NL.notifText = n => window.NL_NOTIF_TEXT(t, d => NL.fmtDay(d, true), Object.assign({}, n, { params: Object.assign({ end: endText() }, n.params) }));
 
   function field(labelKey, input, hintKey, required) {
     return h('label', { class: 'field' },
@@ -259,6 +245,7 @@
         const r = await API.call('createOrder', { ticket: tk, lang: NL.getLang(), items: data });
         Store.set('ticket', tk);
         Store.addPair(r.orderId, tk);
+        NL.Push.sync('reader');
         NL.go('/created/' + encodeURIComponent(r.orderId));
       } catch (err) { NL.toastErr(err); submit.disabled = false; }
     } },
@@ -291,6 +278,7 @@
           h('div', { class: 'big-number', id: 'order-number' }, id.toUpperCase()),
           h('div', { class: 'row center' }, copyBtn),
           h('p', { class: 'muted small' }, t('created.keep'))),
+        NL.pushCard('reader'),
         h('div', { class: 'card pad stack' },
           h('h3', { class: 'card-title' }, t('created.nextTitle')),
           h('p', { class: 'muted' }, t('created.nextText'))),
@@ -321,7 +309,8 @@
 
   /* ---------- Тапсырысты нөмір мен билет арқылы табу ---------- */
   NL.route('/find', async () => {
-    const idIn = h('input', { class: 'input', placeholder: t('form.orderPh'), autocomplete: 'off', maxLength: 30 });
+    const idIn = h('input', { class: 'input', placeholder: t('form.orderPh'), autocomplete: 'off', maxLength: 30, value: NL.scanned || '' });
+    NL.scanned = '';
     const tkIn = h('input', { class: 'input', placeholder: t('form.ticketPh'), value: Store.get('ticket', ''), autocomplete: 'off', maxLength: 24 });
     const btn = h('button', { type: 'submit', class: 'btn primary wide' }, t('find.submit'));
     return {
@@ -336,11 +325,21 @@
             if (!r.orders.length) throw new NL.ApiError('order_not_found');
             const o = r.orders[0];
             Store.addPair(o.id, tkIn.value.trim());
+            NL.Push.sync('reader');
             Store.set('ticket', tkIn.value.trim());
             NL.go('/order/' + encodeURIComponent(o.id));
           } catch (err) { NL.toastErr(err); btn.disabled = false; }
         } }, field('form.orderNo', idIn, null, true), field('form.ticket', tkIn, null, true), btn))
     };
+  });
+
+  /* QR-код осында әкеледі: қызметкерге тапсырыс панелі, оқырманға өз тапсырысы ашылады */
+  NL.route('/q/:n', async n => {
+    if (NL.isStaff()) return { redirect: '/staff/order/' + n };
+    const own = Store.pairs().find(p => p.orderId.replace(/\D/g, '') === n.replace(/\D/g, ''));
+    if (own) return { redirect: '/order/' + encodeURIComponent(own.orderId) };
+    NL.scanned = n;
+    return { redirect: '/find' };
   });
 
   /* ---------- Тапсырыс беті (таңдау тізімі) ---------- */
@@ -364,7 +363,12 @@
 
     nodes.push(h('div', { class: 'card soft-card pad' }, h('p', null, t('order.msg.' + o.status, { end: endText() }))));
 
+    if (ACTIVE.indexOf(o.status) >= 0) nodes.push(NL.pushCard('reader'));
     if (o.status === 'awaiting_choice') nodes.push(choiceList(o, pair));
+    if (['confirmed', 'ready', 'issued'].indexOf(o.status) >= 0) {
+      nodes.push(h('div', { class: 'card pad stack-s center-text' }, h('h3', { class: 'card-title center' }, icon('qr', 20), t('qr.readerTitle')),
+        NL.qrHolder(NL.orderUrl(o.id)), h('p', { class: 'muted small' }, t('qr.readerText'))));
+    }
 
     if (['confirmed', 'ready', 'issued', 'completed'].indexOf(o.status) >= 0) {
       if (o.visitDate) {
@@ -403,7 +407,8 @@
         h('span', { class: 'choice-body' },
           h('span', { class: 'choice-title' }, f.title),
           h('span', { class: 'muted small' }, [f.author, f.year, f.shelf].filter(Boolean).join(' · ')),
-          f.note ? h('span', { class: 'small' }, f.note) : null),
+          f.note ? h('span', { class: 'small' }, f.note) : null,
+          NL.thumb(f.imageUrl)),
         f.kind !== 'found' ? h('span', { class: 'tag tag-' + f.kind }, t('offer.kind.' + f.kind)) : null);
     });
     const selected = () => boxes.filter(b => b.checked).map(b => b.value);
@@ -534,6 +539,7 @@
       h('div', { class: 'card pad stack' },
         h('h3', { class: 'card-title' }, icon('moon', 20), t('profile.theme')),
         seg([['auto', t('theme.auto'), 'monitor'], ['light', t('theme.light'), 'sun'], ['dark', t('theme.dark'), 'moon']], th, NL.setTheme)),
+      NL.pushCard('reader', true),
       h('div', { class: 'card pad stack' },
         h('h3', { class: 'card-title' }, icon('phone', 20), t('profile.install')),
         h('p', { class: 'muted' }, t('profile.installText')),
@@ -546,7 +552,7 @@
     if (Store.pairs().length) {
       nodes.push(h('button', { class: 'btn ghost', onclick: async () => {
         if (await NL.confirmSheet(t('profile.forgetTitle'), t('profile.forgetText'), t('profile.forgetBtn'), true)) {
-          Store.set('pairs', []); NL.setUnread(0); NL.refresh();
+          NL.Push.off('reader', true); Store.set('pairs', []); NL.setUnread(0); NL.refresh();
         }
       } }, t('profile.forget')));
     }

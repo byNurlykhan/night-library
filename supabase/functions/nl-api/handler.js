@@ -7,17 +7,16 @@
  *   2) осы әрекетке керек жолдар ғана жадқа жүктеледі (plan);
  *   3) ортақ бизнес-логика (core.js) синхронды жұмыс істейді, өзгерістер тізімге жиналады;
  *   4) әрекет сәтті болса, өзгерістер сол транзакцияда SQL арқылы жазылады.
- * Қор (nl_catalog) жадқа толық жүктелмейді: іздеу мен импорт Postgres ішінде жүреді.
+ * Кітапхана қоры мұнда жоқ: кітапханашы әдебиетті өз каталогынан іздеп, мәліметін не скринін ғана жібереді.
  * Уақыт тек сервер сағатымен (Date.now()) есептеледі.
  */
-import { createCore, NL_SCHEMA, NL_WRITE_ACTIONS, NLCatalog } from './core.js';
+import { createCore, NL_SCHEMA, NL_WRITE_ACTIONS } from './core.js';
+import { encrypt, endpointOk, unb64u, vapidHeader, vapidKeys } from './push.js';
 
 const T = name => 'nl_' + name.toLowerCase();
 const Q = c => '"' + c + '"';
 export const KEYS = { Settings: 'key', Users: 'id', Sessions: 'token', Orders: 'id', Requests: null, Offers: 'id',
-  Catalog: 'id', Notifications: 'id', Log: null };
-const CAT = NL_SCHEMA.Catalog;
-const CAT_DATA = CAT.filter(c => c !== 'id' && c !== 'reservedBy').concat(['search']);
+  Notifications: 'id', Log: null };
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 /* Шабуылдан қорғаныс шектері. Кітапхана Wi-Fi желісінде бәрінің IP мекенжайы ортақ болуы мүмкін,
@@ -31,7 +30,13 @@ export const LIMITS = {
   lookupIp: { max: 60, ms: 15 * MIN }      // бір IP-ден қате «нөмір + билет» жұбы
 };
 const BACKUP_KEEP = 30;
-const BACKUP_TABLES = ['Settings', 'Users', 'Orders', 'Requests', 'Offers', 'Catalog', 'Notifications', 'Log'];
+const BACKUP_TABLES = ['Settings', 'Users', 'Orders', 'Requests', 'Offers', 'Notifications', 'Log'];
+const IMAGE_MAX = 1_200_000;       // скриннің ең үлкен көлемі, байт
+const IMAGE_KEEP = 60 * DAY;       // тапсырыс жабылған соң скрин осынша сақталады
+const PUSH_PER_TARGET = 10;        // бір тапсырысқа не қызметкерге ең көп құрылғы
+/* Телефонға тек әрекет керек хабарлар барады, қалғаны платформа ішінде көрінеді */
+const pushWanted = n => n.audience === 'staff' ? ['n_new_request', 'n_reader_confirmed'].includes(n.key)
+  : n.key !== 'n_status' || ['awaiting_choice', 'ready', 'cancelled', 'returned_to_shelf'].includes(JSON.parse(n.params).to);
 
 /* Кестелер, триггерлер, қауіпсіздік. Бірнеше рет іске қосуға болады. */
 export function schemaSQL() {
@@ -48,19 +53,18 @@ export function schemaSQL() {
     if (name === 'Requests') cols.push('primary key ("orderId", n)');
     else if (KEYS[name]) cols[NL_SCHEMA[name].indexOf(KEYS[name])] = Q(KEYS[name]) + ' text primary key';
     out.push(`create table if not exists ${T(name)} (${cols.join(', ')});`);
+    /* Кейін қосылған бағандар бар кестеге де түседі */
+    NL_SCHEMA[name].forEach(c => out.push(`alter table ${T(name)} add column if not exists ${Q(c)} text not null default '';`));
     lockDown(T(name));
   }
-  /* Қорды іздеу: триграмма индексі бар дайын кілт */
-  out.push(`do $$ begin if exists (select 1 from pg_namespace where nspname = 'extensions')
-    then create extension if not exists pg_trgm with schema extensions;
-    else create extension if not exists pg_trgm; end if; end $$;`);
-  out.push(`alter table nl_catalog add column if not exists search text not null default '';`);
-  out.push(`create index if not exists nl_catalog_search on nl_catalog using gin (search gin_trgm_ops);`);
-  out.push(`create index if not exists nl_catalog_reserved on nl_catalog ("reservedBy") where "reservedBy" <> '';`);
-  out.push(`create table if not exists nl_import ("importId" text not null, ${CAT.filter(c => c !== 'reservedBy')
-    .map(c => Q(c) + " text not null default ''").join(', ')}, search text not null default '',
-    "createdAt" bigint not null, primary key ("importId", id));`);
-  lockDown('nl_import');
+  /* Жүктелген скриндер тізімі: ескілерін тазалау үшін. Файлдардың өзі жабық қоймада */
+  out.push(`create table if not exists nl_images (name text primary key, "orderId" text not null, "createdAt" bigint not null);`);
+  lockDown('nl_images');
+  /* Push жазылымдары. target: order:<тапсырыс> не user:<қызметкер> */
+  out.push(`create table if not exists nl_push (endpoint text not null, target text not null, p256dh text not null,
+    auth text not null, lang text not null, "createdAt" bigint not null, primary key (endpoint, target));`);
+  out.push(`create index if not exists nl_push_target on nl_push (target);`);
+  lockDown('nl_push');
   /* Әрекет санын шектеу. Кілттер хэштелген: IP мен билет нөмірі ашық сақталмайды */
   out.push(`create table if not exists nl_rate (key text primary key, "resetAt" bigint not null, n integer not null);`);
   lockDown('nl_rate');
@@ -96,10 +100,11 @@ function plan(action, d, token, now) {
     const sub = `"orderId" in (select id from nl_orders where ${DIG} ${IN(1)})`;
     return { Orders: [`${DIG} ${IN(1)}`, [J(ids)]], Requests: [sub, [J(ids)]], Offers: [sub, [J(ids)]], sub };
   };
-  /* Брондалған кітаптар әрқашан аз, оларға осы тапсырыстың тізіміндегі кітаптар қосылады */
-  const reserved = [`"reservedBy" <> ''`, []];
-  const catalogOf = (ids, extra) => [`"reservedBy" <> '' or id ${IN(2)} or id in
-    (select "catalogId" from nl_offers where "orderId" in (select id from nl_orders where ${DIG} ${IN(1)}))`, [J(ids), J(extra)]];
+  /* Басқа тапсырыстарда ұсталып тұрған әдебиет: екі адамға бір дана берілмеуі үшін */
+  const HOLD = `status in ('confirmed','ready','issued','returned_to_shelf') and id in
+    (select "orderId" from nl_offers where selected = '1' and returned <> '1')`;
+  const withHeld = o => ({ Orders: [`${DIG} ${IN(1)} or (${HOLD})`, o.Orders[1]], Requests: o.Requests,
+    Offers: [`${o.sub} or (selected = '1' and returned <> '1' and "orderId" in (select id from nl_orders where ${HOLD}))`, o.Offers[1]] });
   const toShelf = `status = 'returned_to_shelf' and id in (select "orderId" from nl_offers where selected = '1' and returned <> '1')`;
 
   switch (action) {
@@ -115,9 +120,7 @@ function plan(action, d, token, now) {
       if (action === 'readerNotifications' || action === 'readerMarkRead') {
         return { Settings: true, Orders: o.Orders, Notifications: [`audience = 'reader' and ${o.sub}`, [J(ids)]] };
       }
-      const p = { Settings: true, Orders: o.Orders, Requests: o.Requests, Offers: o.Offers };
-      if (action === 'readerConfirm') p.Catalog = catalogOf(ids, []);
-      return p;
+      return { Settings: true, Orders: o.Orders, Requests: o.Requests, Offers: o.Offers, ...(action === 'readerConfirm' ? withHeld(o) : {}) };
     }
     case 'dashboard': {
       const w = `status in ('new','processing','awaiting_choice','confirmed','ready','issued')
@@ -128,15 +131,14 @@ function plan(action, d, token, now) {
     }
     case 'getOrder': case 'saveOffers': case 'transition': {
       const ids = [digits(d.orderId)].filter(x => x.length >= 5), o = byOrder(ids);
-      const extra = (Array.isArray(d.offers) ? d.offers : []).slice(0, 60).map(f => String((f && f.catalogId) || '')).filter(Boolean);
-      return { ...staff, Orders: o.Orders, Requests: o.Requests, Offers: o.Offers, Log: [o.sub, [J(ids)]], Catalog: catalogOf(ids, extra) };
+      return { ...staff, ...withHeld(o), Log: [o.sub, [J(ids)]] };
     }
     case 'tonight': {
       const w = `"visitDate" >= $1 and status in ('confirmed','ready','issued')`, p = [isoDay(now - 2 * DAY)];
       return { ...staff, Orders: [w, p], Offers: [`"orderId" in (select id from nl_orders where ${w})`, p] };
     }
     case 'returnList': case 'markReturned':
-      return { ...staff, Orders: [toShelf, []], Offers: [`"orderId" in (select id from nl_orders where ${toShelf})`, []], Catalog: reserved };
+      return { ...staff, Orders: [toShelf, []], Offers: [`"orderId" in (select id from nl_orders where ${toShelf})`, []] };
     case 'staffNotifications': case 'staffMarkRead':
       return { ...staff, Notifications: [`audience = 'staff'`, [], `order by nullif("createdAt", '')::numeric desc limit 300`] };
     case 'log': {
@@ -147,7 +149,7 @@ function plan(action, d, token, now) {
       return { ...staff, ...plan('__tick', d, token, now), Users: true };
     case '__tick':
       return { Settings: true, Orders: [`status in ('new','processing','awaiting_choice','confirmed','ready','issued')`, []],
-        Catalog: reserved, Sessions: [`token = $1 or nullif("expiresAt", '')::numeric < $2`, [token || '', now]] };
+        Sessions: [`token = $1 or nullif("expiresAt", '')::numeric < $2`, [token || '', now]] };
     case '__setup':
       return { Settings: true, Users: true };
     default:
@@ -217,8 +219,10 @@ async function insertRows(q, table, cols, list, tail) {
   }
 }
 
-async function flush(q, ops) {
+/* out берілсе, жаңа хабарламалар транзакция біткен соң push арқылы жіберілу үшін соған жиналады */
+async function flush(q, ops, out) {
   for (const o of ops) {
+    if (out && o.op === 'insert' && o.n === 'Notifications') out.push(...o.list);
     const t = T(o.n);
     if (o.op === 'insert') {
       await insertRows(q, t, NL_SCHEMA[o.n], o.list);
@@ -231,31 +235,6 @@ async function flush(q, ops) {
       await q(`delete from ${t} where ${Q(o.key)}=$1`, [o.val]);
     }
   }
-}
-
-/* ---------- Қорды Postgres ішінде іздеу ---------- */
-async function searchCandidates(q, text) {
-  const isbn = NLCatalog.isbnDigits(text), key = NLCatalog.key(String(text || '').slice(0, 200));
-  const cols = CAT.map(Q).join(',');
-  if (isbn.length >= 8 && !/[a-wyz]/.test(key)) {
-    return q(`select ${cols} from nl_catalog where search like $1 limit 50`, ['%' + isbn + '%']);
-  }
-  const words = [...new Set(key.split(' ').filter(Boolean))].slice(0, 8);
-  const long = words.filter(w => w.length >= 3);
-  if (!words.length) return [];
-  if (!long.length) {
-    return q(`select ${cols} from nl_catalog where (' ' || search) like $1 limit 300`, ['% ' + words[0] + '%']);
-  }
-  /* Алдымен дәл сөздер: индекс арқылы өте тез. Аз табылса ғана қатеге төзімді іздеу қосылады. */
-  const exact = await q(`select ${cols} from nl_catalog where ${long.map((_, i) => `search like $${i + 1}`).join(' and ')} limit 300`,
-    long.map(w => '%' + w + '%'));
-  if (exact.length >= 10) return exact;
-  await q(`select set_config('pg_trgm.word_similarity_threshold', '0.3', true)`, []);
-  const rank = long.map((_, i) => `word_similarity($${i + 1}, search)`).join(' + ');
-  const any = long.map((_, i) => `$${i + 1} <% search`).join(' or ');
-  const fuzzy = await q(`select ${cols} from nl_catalog where ${any} order by ${rank} desc, id limit 300`, long);
-  const have = new Set(exact.map(r => r.id));
-  return exact.concat(fuzzy.filter(r => !have.has(r.id)));
 }
 
 /* ---------- Әрекет санын шектеу ---------- */
@@ -274,17 +253,10 @@ async function rateHit(q, key, rule, now, by) {
 }
 const blocked = (st, now) => ({ ok: false, error: 'too_many_requests', params: { min: Math.max(1, Math.ceil((st.resetAt - now) / MIN)) } });
 
-/* CSV оқу (Google Sheets экспорты сайтта бөлінеді, мұнда тек мекенжай тексеріледі) */
-function sheetCsvUrl(url) {
-  const m = String(url).match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  if (!m) return null;
-  const gid = (String(url).match(/[#&?]gid=(\d+)/) || [])[1];
-  return `https://docs.google.com/spreadsheets/d/${m[1]}/export?format=csv${gid ? '&gid=' + gid : ''}`;
-}
-
 /**
  * tx(fn): транзакция ашып, fn(q) шақырады; q(text, params) → жолдар массиві.
- * env: { cronSecret, fetch, sha256, kdf, uuid, gzip, storage: { put, list, sign, remove }, afterSchema? }
+ * env: { cronSecret, site, fetch, sha256, kdf, uuid, gzip, storage: { put, list, sign, remove },
+ *        images: { put, sign, remove }, later(promise), afterSchema? }
  */
 export function createHandler({ tx, env }) {
   const fail = (error, params) => ({ ok: false, error, params: params || {} });
@@ -316,7 +288,7 @@ export function createHandler({ tx, env }) {
     const ops = [];
     const result = makeCore(data, ops, extra || {}).handle({ action, data: d, token });
     if (result.detail) { console.error(action, result.detail); delete result.detail; }
-    if (result.ok) await flush(q, ops);
+    if (result.ok) await flush(q, ops, req.out);
     return { result, data };
   }
 
@@ -358,7 +330,8 @@ export function createHandler({ tx, env }) {
     return tx(async q => {
       const before = await rateState(q, k, now);
       if (before.n >= LIMITS.lookupIp.max) return blocked(before, now);
-      const { result, data } = await run(q, req);
+      const push = req.action === 'readerPush';
+      const { result, data } = await run(q, push ? { ...req, action: 'readerOrders' } : req);
       const pairs = Array.isArray(d.pairs) ? d.pairs.slice(0, 30) : [d];
       const wrong = pairs.filter(p => !data.Orders.some(o => digits(o.id) === digits(p && p.orderId) &&
         o.ticket.toLowerCase() === String((p && p.ticket) || '').trim().toLowerCase())).length;
@@ -366,78 +339,123 @@ export function createHandler({ tx, env }) {
         const st = await rateHit(q, k, LIMITS.lookupIp, now, wrong);
         if (st.n > LIMITS.lookupIp.max) return blocked(st, now);
       }
+      if (push && result.ok) return await subscribe(q, d, result.data.orders.map(o => 'order:' + o.id));
       return result;
     });
   }
 
-  /* ---------- Қор ---------- */
-  const catalog = {
-    catalogSearch: req => tx(async q => {
-      const token = String(req.token || ''), base = await load(q, plan('me', {}, token, Date.now()));
-      base.Catalog = [];
-      const probe = makeCore(base, [], {});
-      try { probe.staff(token); } catch (e) { if (e && e.code) return fail(e.code, e.params); throw e; }
-      (await searchCandidates(q, (req.data || {}).q)).forEach(r => base.Catalog.push(r));
-      return makeCore(base, [], {}).handle({ action: 'catalogSearch', data: req.data || {}, token });
-    }),
-    catalogStats: req => asStaff(req, false, async q => {
-      const c = (await q(`select count(*) as count, count(*) filter (where "reservedBy" <> '') as reserved from nl_catalog`, []))[0];
-      return { ok: true, data: { count: Number(c.count), reserved: Number(c.reserved) } };
-    }),
-    /* Импорт үш қадаммен жүреді: бастау → бөліктер → аяқтау. Аяқталғанша қазіргі қор өзгермейді. */
-    catalogImportStart: req => asStaff(req, false, async q => {
-      await q('delete from nl_import where "createdAt" < $1', [Date.now() - DAY]);
-      const m = (await q(`select max(substr(id, 2)::bigint) as m from nl_catalog where id ~ '^B[0-9]{6,12}$'`, []))[0];
-      return { ok: true, data: { importId: env.uuid(), base: (req.data || {}).mode === 'append' ? Number(m.m || 0) : 0 } };
-    }),
-    catalogImportChunk: req => asStaff(req, false, async q => {
-      const d = req.data || {}, table = d.table;
-      if (!/^[0-9a-f]{32}$/.test(String(d.importId)) || !Array.isArray(table) || table.length > 2001) return fail('import_empty');
-      const cut = (v, n) => String(v == null ? '' : v).replaceAll('\u0000', '').trim().slice(0, n), off = Math.max(0, Number(d.offset) || 0);
-      const max = { title: 300, author: 200, year: 10, isbn: 20, language: 40, subject: 200, shelf: 80 };
-      const mapped = NLCatalog.mapTable(table, d.aliases || {});
-      if (!mapped.length && off === 0) return fail('import_no_columns');
-      const seen = new Map();
-      mapped.forEach((r, i) => {
-        const o = { importId: String(d.importId), createdAt: Date.now(), id: cut(r.id, 60) || 'B' + String(off + i + 1).padStart(6, '0') };
-        for (const k in max) o[k] = cut(r[k], max[k]);
-        o.search = NLCatalog.searchKey(o);
-        seen.set(o.id, o);
-      });
-      const cols = ['importId', 'id', ...CAT_DATA, 'createdAt'];
-      await insertRows(q, 'nl_import', cols, [...seen.values()], `on conflict ("importId", id) do update set ${CAT_DATA.map(c => `${Q(c)} = excluded.${Q(c)}`).join(', ')}`);
-      return { ok: true, data: { rows: mapped.length } };
-    }),
-    catalogImportFinish: req => asStaff(req, false, async (q, u, core) => {
-      const d = req.data || {}, id = String(d.importId || ''), mode = d.mode === 'append' ? 'append' : 'replace';
-      await lock(q);
-      const n = Number((await q('select count(*) as n from nl_import where "importId" = $1', [id]))[0].n);
-      if (!n) return fail('import_empty');
-      /* Брондалған кітап жаңа файлда болмаса да қалады: оқырманның тапсырысы бұзылмайды */
-      if (mode === 'replace') {
-        await q(`delete from nl_catalog c where c."reservedBy" = '' and not exists
-          (select 1 from nl_import i where i."importId" = $1 and i.id = c.id)`, [id]);
-      }
-      const cols = ['id', ...CAT_DATA].map(Q).join(',');
-      await q(`insert into nl_catalog as c (${cols}) select ${cols} from nl_import where "importId" = $1
-        on conflict (id) do update set ${CAT_DATA.map(c => `${Q(c)} = excluded.${Q(c)}`).join(', ')}
-        where (${CAT_DATA.map(c => 'c.' + Q(c)).join(',')}) is distinct from (${CAT_DATA.map(c => 'excluded.' + Q(c)).join(',')})`, [id]);
-      await q('delete from nl_import where "importId" = $1', [id]);
-      core.log('staff', u.name, '', 'catalog_import', '', '', { rows: n, mode, source: d.source === 'sheets' ? 'sheets' : 'csv' });
-      return { ok: true, data: { imported: n } };
-    }),
-    catalogSheet: async req => {
-      const ok = await asStaff(req, false, async () => ({ ok: true }));
-      if (!ok.ok) return ok;
-      const url = sheetCsvUrl((req.data || {}).url);
-      if (!url) return fail('sheet_access');
-      try {
-        const res = await env.fetch(url), text = res.ok ? await res.text() : '<';
-        if (/^\s*</.test(text)) return fail('sheet_access');
-        return { ok: true, data: { csv: text } };
-      } catch (e) { return fail('sheet_access'); }
+  /* ---------- Скриндер: кітапханашы өз каталогынан түсірген сурет ---------- */
+  async function offerImage(req) {
+    const who = await asStaff(req, false, async () => ({ ok: true }));
+    if (!who.ok) return who;
+    let bytes;
+    try { bytes = unb64u(String((req.data || {}).jpeg || '')); } catch { return fail('image_bad'); }
+    if (bytes.length > IMAGE_MAX) return fail('image_big');
+    if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return fail('image_bad');
+    const dg = digits(req.data.orderId), name = dg + '/' + env.uuid() + '.jpg';
+    const r = await asStaff(req, false, async q => {
+      const o = (await q(`select id, status from nl_orders where ${DIG} = $1`, [dg]))[0];
+      if (!o || dg.length < 5) return fail('order_not_found');
+      if (!['new', 'processing', 'awaiting_choice'].includes(o.status)) return fail('bad_status');
+      await q('insert into nl_images (name, "orderId", "createdAt") values ($1, $2, $3)', [name, o.id, Date.now()]);
+      return { ok: true };
+    });
+    if (!r.ok) return r;
+    await env.images.put(name, bytes);
+    return { ok: true, data: { image: name, imageUrl: (await env.images.sign([name], 3600))[name] || '' } };
+  }
+  /* Суретке уақытша сілтеме қосамыз: файлдың өзі сырттан ашылмайды */
+  async function withImages(result) {
+    const d = result.ok && result.data, views = !d ? [] : Array.isArray(d.orders) ? d.orders : [d];
+    const offers = views.flatMap(v => (Array.isArray(v.offers) ? v.offers : [])).filter(f => f.image);
+    if (!offers.length) return result;
+    try {
+      const urls = await env.images.sign([...new Set(offers.map(f => f.image))], 3600);
+      offers.forEach(f => { f.imageUrl = urls[f.image] || ''; });
+    } catch (e) { console.error('images', e); }
+    return result;
+  }
+  /* Керексіз скриндер мен жабылған тапсырыстардың жазылымдарын тазалау */
+  async function cleanup() {
+    const now = Date.now(), closed = `o.status in ('completed','cancelled','returned_to_shelf') and nullif(o."updatedAt", '')::numeric < $1`;
+    const names = await tx(async q => {
+      await q(`delete from nl_push p using nl_orders o where p.target = 'order:' || o.id and ${closed}`, [now - 7 * DAY]);
+      return (await q(`select name from nl_images i where ("createdAt" < $2 and not exists (select 1 from nl_offers f where f.image = i.name))
+        or exists (select 1 from nl_orders o where o.id = i."orderId" and ${closed}) limit 500`, [now - IMAGE_KEEP, now - DAY])).map(r => r.name);
+    });
+    if (!names.length) return;
+    await env.images.remove(names);
+    await tx(async q => {
+      await q(`update nl_offers set image = '' where image ${IN(1)}`, [J(names)]);
+      await q(`delete from nl_images where name ${IN(1)}`, [J(names)]);
+    });
+  }
+
+  /* ---------- Push-хабарлама ---------- */
+  async function subscribe(q, d, targets) {
+    const s = d.sub || {}, k = s.keys || {}, lang = ['kk', 'ru', 'en'].includes(d.lang) ? d.lang : 'kk';
+    let ok = endpointOk(s.endpoint);
+    try { ok = ok && unb64u(k.p256dh).length === 65 && unb64u(k.p256dh)[0] === 4 && unb64u(k.auth).length === 16; } catch { ok = false; }
+    if (!ok) return fail('push_bad');
+    for (const t of targets) {
+      await q(`insert into nl_push (endpoint, target, p256dh, auth, lang, "createdAt") values ($1, $2, $3, $4, $5, $6)
+        on conflict (endpoint, target) do update set p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang, "createdAt" = excluded."createdAt"`,
+        [s.endpoint, t, k.p256dh, k.auth, lang, Date.now()]);
+      await q(`delete from nl_push where target = $1 and endpoint not in
+        (select endpoint from nl_push where target = $1 order by "createdAt" desc, endpoint limit ${PUSH_PER_TARGET})`, [t]);
     }
+    return { ok: true, data: { count: targets.length } };
+  }
+  const push = {
+    staffPush: req => asStaff(req, false, (q, u) => subscribe(q, req.data, ['user:' + u.id])),
+    /* Endpoint — болжауға келмейтін ұзын мекенжай, сондықтан оны білген құрылғы ғана өшіре алады */
+    pushOff: req => tx(async q => {
+      await q(`delete from nl_push where endpoint = $1 and target like $2`, [String(req.data.endpoint || ''), req.data.scope === 'staff' ? 'user:%' : 'order:%']);
+      return { ok: true, data: { ok: true } };
+    })
   };
+  async function deliver(S, s, message) {
+    const body = await encrypt(J(message), s.p256dh, s.auth);
+    return env.fetch(s.endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10000), headers: {
+      'Content-Type': 'application/octet-stream', 'Content-Encoding': 'aes128gcm', TTL: '43200', Urgency: 'high',
+      Authorization: await vapidHeader(s.endpoint, { publicKey: S.vapidPublic, privateKey: S.vapidPrivate }, env.site, Date.now()) } });
+  }
+  /* Орнатудан кейінгі тексеріс (scripts/check-live.mjs): скрин қоймасы мен push. Тапсырыстарға тимейді */
+  async function selfTest(d) {
+    const name = 'selftest/' + env.uuid() + '.jpg', bytes = Uint8Array.from({ length: 200 }, (_, i) => (i * 7) % 256), out = {};
+    await env.images.put(name, bytes);
+    const url = (await env.images.sign([name], 60))[name];
+    const got = url ? new Uint8Array(await (await env.fetch(url)).arrayBuffer()) : [];
+    out.images = got.length === 200 && bytes.every((b, i) => b === got[i]);
+    await env.images.remove([name]);
+    if (d.sub && endpointOk(d.sub.endpoint)) {
+      const S = {}; (await tx(q => q(`select key, value from nl_settings where key in ('vapidPublic', 'vapidPrivate')`, []))).forEach(r => { S[r.key] = r.value; });
+      out.push = (await deliver(S, d.sub, { key: 'n_status', orderId: 'TEST', params: { to: 'ready' }, lang: 'kk' })).status;
+    }
+    return { ok: true, data: out };
+  }
+  async function sendPush(list) {
+    const wanted = list.filter(pushWanted);
+    if (!wanted.length) return;
+    const { S, subs } = await tx(async q => {
+      const S = {}; (await q(`select key, value from nl_settings where key in ('vapidPublic', 'vapidPrivate', 'acceptEnd')`, [])).forEach(r => { S[r.key] = r.value; });
+      const subs = await q(`select * from nl_push where target ${IN(1)} or ($2 = '1' and target in (select 'user:' || id from nl_users where active = '1'))`,
+        [J(wanted.filter(n => n.audience === 'reader').map(n => 'order:' + n.orderId)), wanted.some(n => n.audience === 'staff') ? '1' : '0']);
+      return { S, subs };
+    });
+    if (!S.vapidPublic) return;
+    const jobs = wanted.flatMap(n => subs.filter(s => (n.audience === 'staff' ? s.target.startsWith('user:') : s.target === 'order:' + n.orderId)).map(s => ({ n, s })));
+    const dead = new Set();
+    const one = async ({ n, s }) => {
+      try {
+        const res = await deliver(S, s, { scope: n.audience, key: n.key, orderId: n.orderId, params: { end: S.acceptEnd || '16:00', ...JSON.parse(n.params) }, lang: s.lang });
+        if (res.status === 404 || res.status === 410) dead.add(s.endpoint);
+        else if (!res.ok) console.error('push', new URL(s.endpoint).hostname, res.status, (await res.text()).slice(0, 200));
+      } catch (e) { console.error('push', String(e)); }
+    };
+    for (let i = 0; i < jobs.length; i += 20) await Promise.all(jobs.slice(i, i + 20).map(one));
+    if (dead.size) await tx(q => q(`delete from nl_push where endpoint ${IN(1)}`, [J([...dead])]));
+  }
 
   /* ---------- Сақтық көшірме ---------- */
   async function makeBackup(actor) {
@@ -447,9 +465,8 @@ export function createHandler({ tx, env }) {
         await q('set transaction isolation level repeatable read', []);
         const out = [];
         for (const n of BACKUP_TABLES) {
-          /* Қордың өзі кітапхананың файлында бар, сондықтан тек брондалған жолдары сақталады */
           const r = await q(`select coalesce(json_agg(t), '[]'::json)::text as j from (select ${NL_SCHEMA[n].map(Q).join(',')}
-            from ${T(n)} ${n === 'Catalog' ? `where "reservedBy" <> ''` : ''} ${n === 'Log' ? 'order by seq' : ''}) t`, []);
+            from ${T(n)} ${n === 'Log' ? 'order by seq' : ''}) t`, []);
           out.push(JSON.stringify(n) + ':' + r[0].j);
         }
         return out;
@@ -508,22 +525,25 @@ export function createHandler({ tx, env }) {
       const counts = {};
       for (const n of BACKUP_TABLES) {
         const rows = (b.tables[n] || []).map(r => { const o = {}; NL_SCHEMA[n].forEach(k => { o[k] = r[k] == null ? '' : String(r[k]); }); return o; });
-        if (n === 'Catalog') {
-          rows.forEach(r => { r.search = NLCatalog.searchKey(r); });
-          await insertRows(q, 'nl_catalog', [...CAT, 'search'], rows, `on conflict (id) do update set "reservedBy" = excluded."reservedBy"`);
-        } else {
-          if (n !== 'Log') await q(`delete from ${T(n)}`, []);
-          await insertRows(q, T(n), NL_SCHEMA[n], rows);
-        }
+        if (n !== 'Log') await q(`delete from ${T(n)}`, []);
+        await insertRows(q, T(n), NL_SCHEMA[n], rows);
         counts[n] = rows.length;
       }
       return { ok: true, data: counts };
     });
   }
 
-  return async function handle(req, headers) {
-    req = req && typeof req === 'object' ? req : {};
-    if (!req.data || typeof req.data !== 'object') req.data = {};
+  return async function handle(input, headers) {
+    input = input && typeof input === 'object' ? input : {};
+    const out = [];
+    const req = { action: input.action, token: input.token, data: input.data && typeof input.data === 'object' ? input.data : {}, out };
+    const result = await route(req, headers);
+    /* Хабарлар деректер сақталған соң ғана жіберіледі және жауапты кідіртпейді */
+    if (result.ok && out.length) env.later(sendPush(out).catch(e => console.error('push', e)));
+    return result;
+  };
+
+  async function route(req, headers) {
     const action = String(req.action || ''), h = headers || {}, ip = String(h.ip || '-');
     try {
       /* Ішкі әрекеттер: тек құпия кілтпен (pg_cron және бастапқы баптау) */
@@ -534,27 +554,26 @@ export function createHandler({ tx, env }) {
             await lock(q);
             const ops = [], now = Date.now();
             const done = makeCore(await load(q, plan('__tick', {}, '', now)), ops, {}).tick();
-            await flush(q, ops);
+            await flush(q, ops, req.out);
             await q('delete from nl_rate where "resetAt" < $1', [now]);
             return { ok: true, data: done };
           });
         }
-        if (action === '__backup') return await makeBackup('');
+        if (action === '__backup') {
+          const r = await makeBackup('');
+          await cleanup().catch(e => console.error('cleanup', e));
+          return r;
+        }
+        if (action === '__selftest') return await selfTest(req.data);
         if (action === '__restore') return await restore(req.data);
         if (action === '__setup') {
           await tx(async q => { for (const s of schemaSQL()) await q(s, []); });
-          await tx(async q => {
-            /* Бұрын жүктелген қорға іздеу кілтін қосу */
-            for (;;) {
-              const rows = await q(`select id, title, author, isbn from nl_catalog where search = '' and title <> '' limit 2000`, []);
-              if (!rows.length) break;
-              for (const r of rows) await q('update nl_catalog set search = $1 where id = $2', [NLCatalog.searchKey(r) || '-', r.id]);
-            }
-            await q(`delete from nl_settings where key in ('catalogMode', 'catalogApiUrl', 'catalogApiKey')`, []);
-          });
           if (env.afterSchema) await env.afterSchema(req.data);
+          const fresh = await vapidKeys();
           return await tx(async q => {
             const ops = [], core = makeCore(await load(q, plan('__setup', {}, '', Date.now())), ops, {});
+            /* Push кілті бір рет қана жасалады: ауысса, барлық құрылғы қайта жазылуы керек болады */
+            if (!core.loadSettings().vapidPublic) { core.setSetting('vapidPublic', fresh.publicKey); core.setSetting('vapidPrivate', fresh.privateKey); }
             const created = core.ensureAdmin('admin', String(req.data.adminPassword || env.uuid()), req.data.name || 'Әкімші');
             await flush(q, ops);
             return { ok: true, data: { adminCreated: created } };
@@ -562,22 +581,23 @@ export function createHandler({ tx, env }) {
         }
         return fail('unknown_action');
       }
-      if (Object.hasOwn(catalog, action)) return await catalog[action](req);
+      if (action === 'offerImage') return await offerImage(req);
+      if (Object.hasOwn(push, action)) return await push[action](req);
       if (Object.hasOwn(backup, action)) return await backup[action](req);
       if (action === 'login') return await login(req, ip);
       if (action === 'createOrder') return await createOrder(req, ip);
-      if (/^reader/.test(action)) return await reader(req, ip);
-      return await tx(async q => {
+      if (/^reader/.test(action)) return await withImages(await reader(req, ip));
+      return await withImages(await tx(async q => {
         const extra = {};
         if (action === 'log') {
           const f = logFilter(req.data);
           extra.logTotal = Number((await q(`select count(*) as n from nl_log where ${f.where}`, f.params))[0].n);
         }
         return (await run(q, req, extra)).result;
-      });
+      }));
     } catch (e) {
       console.error(action, e);
       return fail('server_error');
     }
-  };
+  }
 }

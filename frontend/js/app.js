@@ -18,7 +18,10 @@
   /* ---------- Таймерлер: бет ауысқанда өзі тоқтайды ---------- */
   let timers = [];
   NL.every = (ms, fn) => { const id = setInterval(fn, ms); timers.push(id); return id; };
-  function clearTimers() { timers.forEach(clearInterval); timers = []; }
+  let leave = [];
+  /* Беттен кеткенде орындалатын әрекет (мысалы, камераны өшіру) */
+  NL.onLeave = fn => leave.push(fn);
+  function clearTimers() { timers.forEach(clearInterval); timers = []; const l = leave; leave = []; l.forEach(fn => fn()); }
 
   /* ---------- Маршруттар ---------- */
   const routes = [];
@@ -107,7 +110,7 @@
     if (page.bare || page.nav === false) { nav.hidden = true; document.body.classList.remove('has-nav'); return; }
     const items = page.kind === 'staff'
       ? [['/staff', 'grid', 'nav.dashboard'], ['/staff/tonight', 'lamp', 'nav.tonight'], ['/staff/returns', 'rotate', 'nav.returns'],
-        ['/staff/catalog', 'library', 'nav.catalog'], ['/staff/log', 'file', 'nav.log']]
+        ['/staff/scan', 'qr', 'nav.scan'], ['/staff/log', 'file', 'nav.log']]
       : [['/', 'home', 'nav.home'], ['/orders', 'list', 'nav.orders'], ['/notifications', 'bell', 'nav.notifications'], ['/profile', 'user', 'nav.profile']];
     if (page.kind === 'staff' && !NL.isStaff()) { nav.hidden = true; document.body.classList.remove('has-nav'); return; }
     nav.hidden = false;
@@ -209,6 +212,10 @@
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { /* - */ }));
+    navigator.serviceWorker.addEventListener('message', e => {
+      const to = e.data && e.data.open;
+      if (typeof to === 'string' && /^#\/(staff\/)?order\//.test(to)) NL.go(decodeURIComponent(to.slice(1)));
+    });
   }
 
   /* ---------- Іске қосу ---------- */
@@ -217,6 +224,7 @@
     try { await API.status(); } catch (e) { /* бет өзі қате көрсетеді */ }
     render();
     poll();
+    NL.Push.sync('reader'); NL.Push.sync('staff');
     if (isIOS() || isAndroid()) setTimeout(drawInstallCard, 2500);
   }
   NL.boot = boot;

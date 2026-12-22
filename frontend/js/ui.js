@@ -64,6 +64,11 @@
   /* ---------- Белгішелер (Lucide стилі, жіңішке сызық) ---------- */
   const P = {
     more: '<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>',
+    qr: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M14 14h3v3M21 14v.01M21 18v3h-3M14 21v-1M12 3v5M12 12H8M3 12h1M21 11h-5"/>',
+    camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.2"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.6-3.6a2 2 0 0 0-2.8 0L5.5 20.5"/>',
+    printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 9V3h12v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+    edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
     list: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
@@ -254,28 +259,9 @@
     ]);
   }
 
-  /* Қарапайым CSV оқу (тырнақшалар, үтір не нүктелі үтір) */
-  function parseCSV(text) {
-    text = text.replace(/^\ufeff/, '');
-    const first = text.split(/\r?\n/)[0] || '';
-    const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : (first.indexOf('\t') >= 0 && first.indexOf(',') < 0 ? '\t' : ',');
-    const rows = []; let row = [], cur = '', q = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (q) {
-        if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c;
-      } else if (c === '"') q = true;
-      else if (c === sep) { row.push(cur); cur = ''; }
-      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
-      else cur += c;
-    }
-    if (cur || row.length) { row.push(cur); rows.push(row); }
-    return rows.filter(r => r.some(v => String(v).trim()));
-  }
-
   window.NL = Object.assign(window.NL, {
     t, plural, setLang, getLang, h, icon, fmtDateTime, fmtTime, fmtDay, fmtCountdown, localToday,
     statusBadge, toast, toastErr, errText, sheet, confirmSheet, empty, spinner,
-    download, toCSV, toXLSX, parseCSV, STATUS_TONE
+    download, toCSV, toXLSX, STATUS_TONE
   });
 })();

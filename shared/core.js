@@ -16,8 +16,7 @@ var NL_SCHEMA = {
     'visitDate', 'visitTime', 'assignedTo', 'deferredCount', 'note'],
   Requests: ['orderId', 'n', 'title', 'author', 'year', 'language', 'subject', 'isbn', 'comment'],
   Offers: ['id', 'orderId', 'n', 'catalogId', 'kind', 'title', 'author', 'year', 'shelf', 'note',
-    'selected', 'returned'],
-  Catalog: ['id', 'title', 'author', 'year', 'isbn', 'language', 'subject', 'shelf', 'reservedBy'],
+    'selected', 'returned', 'image'],
   Notifications: ['id', 'audience', 'orderId', 'key', 'params', 'createdAt', 'readBy'],
   Log: ['ts', 'time', 'actorType', 'actor', 'orderId', 'action', 'fromStatus', 'toStatus', 'details']
 };
@@ -76,7 +75,7 @@ function NLError(code, params) {
 }
 
 /**
- * host: { now(), db, sha256(str), kdf(salt, pass, iterations), uuid(), lock(fn), logTotal?, catalogStats? }
+ * host: { now(), db, sha256(str), kdf(salt, pass, iterations), uuid(), lock(fn), logTotal? }
  * db:   { read(sheet), append(sheet,obj), appendMany(sheet,arr), update(sheet,key,val,patch),
  *         updateMany(sheet,key,patchesByKey), removeWhere(sheet,key,val), replaceAll(sheet,arr) }
  */
@@ -223,10 +222,22 @@ function createCore(host) {
     log(actorType, actor, o.id, action, from, to, details);
     notify('reader', o.id, notifKey || 'n_status', { orderId: o.id, from: from, to: to });
   }
-  function release(orderId) {
-    var patches = {};
-    db.read('Catalog').forEach(function (c) { if (c.reservedBy === orderId) patches[c.id] = { reservedBy: '' }; });
-    if (Object.keys(patches).length) db.updateMany('Catalog', 'id', patches);
+  /* Қор платформада жоқ. Бір дананы екі адамға бермеу үшін басқа тапсырыстарда ұсталып тұрған
+     әдебиетпен салыстырамыз: инвентарлық нөмірі бірдей болса, дәл сол дана (exact), шифры ғана бірдей
+     болса, басқа дана болуы мүмкін, сондықтан кітапханашыға ескерту ғана шығады. */
+  function code(v) { return String(v || '').toLowerCase().replace(/\s+/g, ''); }
+  function heldBy(f, orderId) {
+    var inv = code(f.catalogId), shelf = code(f.shelf), hit = null, on = {};
+    if (!inv && !shelf) return null;
+    db.read('Orders').forEach(function (o) {
+      if (['confirmed', 'ready', 'issued', 'returned_to_shelf'].indexOf(o.status) >= 0) on[o.id] = 1;
+    });
+    db.read('Offers').forEach(function (x) {
+      if (x.orderId === orderId || !on[x.orderId] || String(x.selected) !== '1' || String(x.returned) === '1') return;
+      if (inv && code(x.catalogId) === inv) hit = { id: x.orderId, exact: true };
+      else if (!hit && shelf && code(x.shelf) === shelf && !(inv && code(x.catalogId))) hit = { id: x.orderId, exact: false };
+    });
+    return hit;
   }
 
   function orderView(o, staff) {
@@ -244,7 +255,7 @@ function createCore(host) {
       }),
       offers: offers.map(function (f) {
         var x = { id: f.id, n: Number(f.n), kind: f.kind, title: f.title, author: f.author, year: f.year,
-          shelf: f.shelf, note: f.note, selected: f.selected === '1' || f.selected === 1 || f.selected === true };
+          shelf: f.shelf, note: f.note, image: f.image || '', selected: f.selected === '1' || f.selected === 1 || f.selected === true };
         if (staff) { x.catalogId = f.catalogId; x.returned = String(f.returned) === '1'; }
         return x;
       })
@@ -316,7 +327,7 @@ function createCore(host) {
     return {
       serverNow: now(), utcOffset: Number(S.utcOffset || 5), accept: acceptState(now()),
       night: { start: S.nightStart, end: S.nightEnd, slots: slots(), dates: visitDates() },
-      maxItems: Number(S.maxItems) || 5
+      maxItems: Number(S.maxItems) || 5, pushKey: S.vapidPublic || ''
     };
   };
 
@@ -396,17 +407,9 @@ function createCore(host) {
     need(chosen.length > 0, 'nothing_selected');
 
     /* Бір әдебиетті екі оқырман бір уақытта брондай алмайды */
-    var cat = {};
-    db.read('Catalog').forEach(function (c) { cat[c.id] = c; });
-    var conflicts = [], patches = {};
-    chosen.forEach(function (f) {
-      if (!f.catalogId || !cat[f.catalogId]) return;
-      var c = cat[f.catalogId];
-      if (c.reservedBy && c.reservedBy !== o.id) conflicts.push(f.title);
-      else patches[c.id] = { reservedBy: o.id };
-    });
+    var conflicts = chosen.filter(function (f) { var x = heldBy(f, o.id); return x && x.exact; })
+      .map(function (f) { return f.title; });
     need(conflicts.length === 0, 'item_reserved', { titles: conflicts.join(', ') });
-    if (Object.keys(patches).length) db.updateMany('Catalog', 'id', patches);
 
     applySelection(o, ids);
     db.update('Orders', 'id', o.id, { readerName: name, visitDate: d.visitDate, visitTime: d.visitTime });
@@ -495,10 +498,7 @@ function createCore(host) {
     var o = findOrder(d.orderId);
     need(o, 'order_not_found');
     var v = orderView(o, true);
-    /* Бронь күйін көрсету үшін */
-    var cat = {};
-    db.read('Catalog').forEach(function (c) { cat[c.id] = c.reservedBy; });
-    v.offers.forEach(function (f) { if (f.catalogId) f.reservedBy = cat[f.catalogId] || ''; });
+    v.offers.forEach(function (f) { f.heldBy = heldBy(f, o.id); });
     return v;
   };
 
@@ -507,11 +507,18 @@ function createCore(host) {
     var o = findOrder(d.orderId);
     need(o, 'order_not_found');
     need(['new', 'processing', 'awaiting_choice'].indexOf(o.status) >= 0, 'bad_status');
+    var asked = {};
+    db.read('Requests').forEach(function (r) { if (r.orderId === o.id) asked[Number(r.n)] = r; });
+    var imageRe = new RegExp('^' + digits(o.id) + '/[0-9a-f]{32}\\.jpg$');
     var rows = (d.offers || []).slice(0, 60).map(function (f) {
+      f = f || {};
+      var image = imageRe.test(String(f.image || '')) ? String(f.image) : '';
+      /* Тек скрин жіберілсе, атауы оқырманның сұранысынан алынады */
+      var title = str(f.title, 300) || (image && asked[Number(f.n)] ? asked[Number(f.n)].title : '');
       var kind = ['found', 'alternative', 'notfound'].indexOf(f.kind) >= 0 ? f.kind : 'found';
       return { id: host.uuid(), orderId: o.id, n: Number(f.n) || 0, catalogId: str(f.catalogId, 60), kind: kind,
-        title: str(f.title, 300), author: str(f.author, 200), year: str(f.year, 10), shelf: str(f.shelf, 80),
-        note: str(f.note, 500), selected: '0', returned: '0' };
+        title: title, author: str(f.author, 200), year: str(f.year, 10), shelf: str(f.shelf, 80),
+        note: str(f.note, 500), selected: '0', returned: '0', image: image };
     }).filter(function (f) { return f.title; });
     if (d.send) need(rows.length > 0, 'offers_empty');
     db.removeWhere('Offers', 'orderId', o.id);
@@ -538,7 +545,6 @@ function createCore(host) {
     var note = str(d.note, 500);
     if (note) db.update('Orders', 'id', o.id, { note: note });
     setStatus(o, d.to, 'staff', u.name, 'set_' + d.to, note);
-    if (d.to === 'completed' || d.to === 'cancelled') release(o.id);
     if (d.to === 'returned_to_shelf') notify('staff', o.id, 'n_return_needed', { orderId: o.id });
     return H.getOrder({ orderId: o.id }, ctx);
   };
@@ -583,26 +589,12 @@ function createCore(host) {
     var o = byId('Orders', f.orderId);
     need(o && o.status === 'returned_to_shelf', 'bad_status');
     db.update('Offers', 'id', f.id, { returned: '1' });
-    if (f.catalogId) {
-      var c = byId('Catalog', f.catalogId);
-      if (c && c.reservedBy === o.id) db.update('Catalog', 'id', c.id, { reservedBy: '' });
-    }
     log('staff', u.name, o.id, 'item_returned', o.status, o.status, { title: f.title, shelf: f.shelf });
     var left = db.read('Offers').filter(function (x) {
       return x.orderId === o.id && String(x.selected) === '1' && String(x.returned) !== '1';
     }).length;
     if (!left) log('staff', u.name, o.id, 'all_returned', o.status, o.status, '');
     return H.returnList({}, ctx);
-  };
-
-  H.catalogSearch = function (d, ctx) {
-    staffAuth(ctx.token);
-    /* Кандидаттарды Postgres таңдайды, мұнда олар дәлдігіне қарай реттеледі */
-    return { items: NLCatalog.searchLocal(db.read('Catalog'), str(d.q, 200), Math.min(Number(d.limit) || 20, 50)) };
-  };
-  H.catalogStats = function (d, ctx) {
-    staffAuth(ctx.token);
-    return host.catalogStats;
   };
 
   H.staffNotifications = function (d, ctx) {
@@ -745,7 +737,6 @@ function createCore(host) {
       orders.forEach(function (o) {
         if (o.status === 'awaiting_choice') {
           setStatus(o, 'cancelled', 'system', 'system', 'auto_cancel', '', 'n_auto_cancel');
-          release(o.id);
           done.cancelled++;
         } else if (o.status === 'new' || o.status === 'processing') {
           db.update('Orders', 'id', o.id, { workDate: nd, deferredCount: (Number(o.deferredCount) || 0) + 1 });
@@ -806,7 +797,7 @@ function createCore(host) {
     tick: function () { return host.lock(function () { loadSettings(); return tick(); }); },
     ensureAdmin: function (l, p, n) { loadSettings(); return ensureAdmin(l, p, n); },
     loadSettings: loadSettings,
-    /* handler.js ішіндегі SQL-мен орындалатын әрекеттерге (қор, көшірме) керек бөліктер */
+    /* handler.js ішіндегі SQL-мен орындалатын әрекеттерге (көшірме, сурет, push) керек бөліктер */
     staff: function (token, adminOnly) { loadSettings(); return staffAuth(token, adminOnly); },
     log: log,
     setSetting: setSetting

@@ -34,6 +34,7 @@
           try {
             const r = await API.call('login', { login: login.value, password: pass.value });
             Store.set('token', r.token); Store.set('user', r.user);
+            NL.Push.sync('staff');
             NL.go('/staff');
           } catch (err) { NL.toastErr(err); btn.disabled = false; pass.value = ''; pass.focus(); }
         } }, field('login.login', login, null, true), field('login.password', pass, null, true), btn))
@@ -41,6 +42,8 @@
   });
 
   function logout() {
+    /* Ортақ компьютерде шыққан қызметкердің хабарлары қалмауы керек */
+    NL.Push.off('staff', true);
     API.call('logout').catch(() => { /* - */ });
     Store.del('token'); Store.del('user');
     NL.go('/staff/login');
@@ -122,7 +125,7 @@
     try {
       const [tn, nf] = await Promise.all([API.call('tonight'), API.call('staffNotifications')]);
       NL.setUnread(nf.unread);
-      side = h('div', { class: 'stack' },
+      side = h('div', { class: 'stack' }, NL.pushCard('staff'),
         h('div', { class: 'card pad stack-s' },
           h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, icon('lamp', 20), t('tonight.title')), h('a', { class: 'link-btn', href: '#/staff/tonight' }, t('common.all'))),
           tn.orders.length ? tn.orders.slice(0, 6).map(o => h('a', { class: 'tonight-mini press', href: '#/staff/order/' + encodeURIComponent(o.id) },
@@ -205,96 +208,125 @@
       if (o.status === 'issued') b.push(tr('completed', 'primary', 'act.completed'));
       if (o.status === 'confirmed' || o.status === 'ready') b.push(tr('returned_to_shelf', 'soft', 'act.noShow', true));
       if (['new', 'processing', 'awaiting_choice', 'confirmed', 'ready'].indexOf(o.status) >= 0) b.push(tr('cancelled', 'ghost danger-text', 'act.cancel', true));
+      if (o.status === 'confirmed' || o.status === 'ready') b.push(h('button', { class: 'btn soft', onclick: printSlip }, icon('printer', 18), t('qr.slip')));
       if (!b.length) b.push(h('p', { class: 'muted small' }, t('staff.noActions')));
       return b;
     }
 
-    /* Тізім құрастырушы: ішкі базадан іздеу, табылғанын, баламасын, табылмағанын белгілеу */
+    /* Бронь парағы: кітаптың арасына салынады. Билет нөмірі мен аты-жөні жазылмайды */
+    async function printSlip() {
+      try {
+        const code = await NL.qr(NL.orderUrl(o.id));
+        NL.print(h('div', { class: 'slip' }, code, h('div', null,
+          h('h2', null, o.id), h('p', null, t('order.visit') + ': ' + NL.fmtDay(o.visitDate, true) + ' · ' + hmText(o.visitTime)),
+          h('ol', null, o.offers.filter(f => f.selected).map(f => h('li', null, f.title, f.author ? ' · ' + f.author : '', f.shelf ? h('b', null, ' · ' + f.shelf) : null))))));
+      } catch (e) { NL.toastErr(e); }
+    }
+
+    const heldTag = f => (f.heldBy ? h('a', { class: 'tag tag-notfound', href: '#/staff/order/' + encodeURIComponent(f.heldBy.id) },
+      icon('alert', 12), t(f.heldBy.exact ? 'offer.heldExact' : 'offer.heldShelf', { id: f.heldBy.id })) : null);
+    const bookLine = f => [f.author, f.year, f.shelf, f.catalogId ? t('offer.invN', { n: f.catalogId }) : ''].filter(Boolean).join(' · ');
+
+    /* Тізім құрастырушы: кітапханашы әдебиетті кітапхананың өз каталогынан іздеп, мәліметін жазады не скринін қосады */
     let draft = o.offers.map(f => Object.assign({}, f));
     function builder() {
       const box = h('div', { class: 'stack' });
-      o.requests.forEach(q => {
-        const results = h('div', { class: 'stack-s' });
-        const input = h('input', { type: 'search', value: q.title + (q.author ? ' ' + q.author : ''), placeholder: t('catalog.searchPh') });
-        const run = async () => {
-          results.replaceChildren(NL.spinner());
-          try {
-            const r = await API.call('catalogSearch', { q: input.value || q.isbn || q.title, limit: 8 });
-            results.replaceChildren(...(r.items.length ? r.items.map(c => resultRow(c, q)) : [h('p', { class: 'muted small' }, t('catalog.nothing'))]));
-          } catch (e) { results.replaceChildren(h('p', { class: 'muted small' }, NL.errText(e))); }
-        };
-        box.appendChild(h('div', { class: 'card pad stack-s' },
-          h('div', { class: 'row between wrap' },
-            h('b', null, q.n + '. ' + q.title, h('span', { class: 'muted' }, q.author ? ' · ' + q.author : '')),
-            h('button', { class: 'chip tone-plain', onclick: () => addDraft({ n: q.n, kind: 'notfound', title: q.title, author: q.author, year: q.year, shelf: '', note: '' }) },
-              icon('x', 14), t('offer.markNotFound'))),
-          h('form', { class: 'search-pill', onsubmit: e => { e.preventDefault(); run(); } }, icon('search', 20), input,
-            h('button', { class: 'circle-btn sm soft', type: 'submit', 'aria-label': t('common.search') }, icon('arrowRight', 18))),
-          results));
-        run();
-      });
       const draftBox = h('div', { class: 'card pad stack-s' });
+      function drawAsk() {
+        box.replaceChildren(...o.requests.map(q => {
+          const mine = draft.filter(f => f.n === q.n);
+          const text = [q.title, q.author].filter(Boolean).join(' ');
+          return h('div', { class: 'card pad stack-s' },
+            h('div', { class: 'row between' }, h('b', null, q.n + '. ' + q.title, h('span', { class: 'muted' }, q.author ? ' · ' + q.author : '')),
+              mine.length ? h('span', { class: 'tag tag-found' }, icon('check', 12), t('offer.answered', { n: mine.length })) : null),
+            h('div', { class: 'row gap-s wrap' },
+              h('button', { class: 'chip tone-green', onclick: () => offerSheet({ n: q.n, kind: 'found', title: q.title, author: q.author, year: q.year }) }, icon('check', 14), t('offer.kind.found')),
+              h('button', { class: 'chip tone-lav', onclick: () => offerSheet({ n: q.n, kind: 'alternative' }) }, icon('shuffle', 14), t('offer.kind.alternative')),
+              h('button', { class: 'chip tone-plain', onclick: () => { draft = draft.filter(f => f.n !== q.n || f.kind !== 'notfound'); addDraft({ n: q.n, kind: 'notfound', title: q.title, author: q.author, year: q.year }); } }, icon('x', 14), t('offer.markNotFound')),
+              h('button', { class: 'chip tone-plain', onclick: async () => { try { await navigator.clipboard.writeText(text); NL.toast(t('offer.copied')); } catch (e) { NL.toast(text); } } }, icon('copy', 14), t('offer.copy'))));
+        }));
+      }
       function drawDraft() {
+        drawAsk();
         draftBox.replaceChildren(
-          h('div', { class: 'row between' }, h('h3', { class: 'card-title' }, t('offer.listTitle'), h('span', { class: 'muted' }, ' · ' + draft.length)),
-            h('button', { class: 'chip tone-plain', onclick: manualSheet }, icon('plus', 14), t('offer.manual'))),
-          o.status === 'awaiting_choice' ? h('p', { class: 'note' }, icon('info', 16), t('offer.resendNote')) : null,
+          h('h3', { class: 'card-title' }, t('offer.listTitle'), h('span', { class: 'muted' }, ' · ' + draft.length)),
+          ...(o.status === 'awaiting_choice' ? [h('p', { class: 'note' }, icon('info', 16), t('offer.resendNote'))] : []),
           ...(draft.length ? draft.map((f, i) => h('div', { class: 'draft-row' },
+            NL.thumb(f.imageUrl),
             h('div', { class: 'draft-main' },
               h('div', { class: 'row gap-s wrap' }, h('span', { class: 'tag tag-' + f.kind }, t('offer.kind.' + f.kind)), h('span', { class: 'muted small' }, '№' + f.n),
-                f.selected ? h('span', { class: 'tag tag-found' }, icon('check', 12), t('offer.readerPicked')) : null),
+                f.selected ? h('span', { class: 'tag tag-found' }, icon('check', 12), t('offer.readerPicked')) : null, heldTag(f)),
               h('b', null, f.title),
-              h('span', { class: 'muted small' }, [f.author, f.year, f.shelf].filter(Boolean).join(' · ')),
-              h('input', { class: 'input sm', value: f.note || '', placeholder: t('offer.notePh'), oninput: e => { f.note = e.target.value; } })),
+              h('span', { class: 'muted small' }, bookLine(f)),
+              f.note ? h('span', { class: 'small' }, f.note) : null),
+            f.kind !== 'notfound' ? h('button', { class: 'circle-btn sm soft', 'aria-label': t('common.edit'), onclick: () => offerSheet(f, i) }, icon('edit', 16)) : null,
             h('button', { class: 'circle-btn sm soft', 'aria-label': t('common.remove'), onclick: () => { draft.splice(i, 1); drawDraft(); } }, icon('trash', 16))))
             : [h('p', { class: 'muted small' }, t('offer.emptyDraft'))]),
           h('div', { class: 'row gap end wrap' },
             h('button', { class: 'btn soft', onclick: () => save(false) }, t('offer.saveDraft')),
             h('button', { class: 'btn primary', onclick: () => save(true) }, icon('arrowRight', 18), t('offer.send'))));
       }
-      function addDraft(f) {
-        if (f.catalogId && draft.some(x => x.catalogId === f.catalogId)) { NL.toast(t('offer.already')); return; }
-        draft.push(f); drawDraft(); NL.toast(t('offer.added'));
+      function addDraft(f, i) {
+        if (i == null) draft.push(f); else draft[i] = f;
+        drawDraft(); NL.toast(t(i == null ? 'offer.added' : 'offer.changed'));
       }
-      function resultRow(c, q) {
-        const busy = c.reservedBy && c.reservedBy !== o.id;
-        return h('div', { class: 'result-row' },
-          h('div', { class: 'draft-main' },
-            h('b', null, c.title),
-            h('span', { class: 'muted small' }, [c.author, c.year, c.shelf, c.isbn].filter(Boolean).join(' · ')),
-            busy ? h('span', { class: 'tag tag-notfound' }, t('catalog.reserved', { id: c.reservedBy })) : null),
-          h('div', { class: 'row gap-s' },
-            h('button', { class: 'chip tone-green', onclick: () => addDraft({ n: q.n, kind: 'found', catalogId: c.id, title: c.title, author: c.author, year: c.year, shelf: c.shelf, note: '' }) }, icon('plus', 14), t('offer.kind.found')),
-            h('button', { class: 'chip tone-lav', onclick: () => addDraft({ n: q.n, kind: 'alternative', catalogId: c.id, title: c.title, author: c.author, year: c.year, shelf: c.shelf, note: '' }) }, icon('shuffle', 14), t('offer.kind.alternative'))));
-      }
-      function manualSheet() {
-        const f = { title: h('input', { class: 'input' }), author: h('input', { class: 'input' }), year: h('input', { class: 'input', inputmode: 'numeric' }),
-          shelf: h('input', { class: 'input' }), note: h('input', { class: 'input' }),
-          n: h('select', { class: 'input' }, o.requests.map(q => h('option', { value: q.n }, q.n + '. ' + q.title))),
-          kind: h('select', { class: 'input' }, ['found', 'alternative', 'notfound'].map(k => h('option', { value: k }, t('offer.kind.' + k)))) };
-        let close;
-        close = NL.sheet(h('form', { class: 'stack', onsubmit: e => {
+
+      function offerSheet(cur, index) {
+        const val = (k, attrs) => h('input', Object.assign({ class: 'input', value: cur[k] || '' }, attrs || {}));
+        const f = { title: val('title', { maxLength: 300 }), author: val('author', { maxLength: 200 }), year: val('year', { inputmode: 'numeric', maxLength: 10 }),
+          shelf: val('shelf', { maxLength: 80 }), catalogId: val('catalogId', { maxLength: 60 }), note: val('note', { maxLength: 500 }) };
+        let shot = cur.imageUrl || '', fresh = false;
+        const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => { if (file.files[0]) take(file.files[0]); file.value = ''; } });
+        const shotBox = h('div', { class: 'shot-box' });
+        async function take(blob) {
+          try { shot = await NL.toJpeg(blob); fresh = true; drawShot(); } catch (e) { NL.toastErr(e); }
+        }
+        function drawShot() {
+          shotBox.replaceChildren(shot ? h('img', { src: shot, alt: t('offer.image') }) : h('p', { class: 'muted small' }, t('offer.imageHint')),
+            h('div', { class: 'row gap-s wrap' },
+              h('button', { type: 'button', class: 'btn soft sm', onclick: () => file.click() }, icon('image', 16), t(shot ? 'offer.imageReplace' : 'offer.imageAdd')),
+              shot ? h('button', { type: 'button', class: 'btn ghost sm', onclick: () => { shot = ''; fresh = false; drawShot(); } }, icon('trash', 16), t('common.remove')) : null));
+        }
+        drawShot();
+        const onPaste = e => {
+          const it = [...((e.clipboardData || {}).items || [])].find(x => x.type.indexOf('image/') === 0);
+          if (it) { e.preventDefault(); take(it.getAsFile()); }
+        };
+        document.addEventListener('paste', onPaste);
+        const btn = h('button', { class: 'btn primary', type: 'submit' }, t(index == null ? 'common.add' : 'common.save'));
+        const close = NL.sheet(h('form', { class: 'stack', onsubmit: async e => {
           e.preventDefault();
-          if (!f.title.value.trim()) { f.title.focus(); return; }
-          addDraft({ n: +f.n.value, kind: f.kind.value, title: f.title.value, author: f.author.value, year: f.year.value, shelf: f.shelf.value, note: f.note.value });
-          close();
-        } }, h('h3', { class: 'sheet-title' }, t('offer.manual')),
-        field('offer.forRequest', f.n, null, true), field('offer.kind', f.kind, null, true),
-        field('form.title', f.title, null, true), field('form.author', f.author), h('div', { class: 'grid2' }, field('form.year', f.year), field('offer.shelf', f.shelf)),
-        field('offer.note', f.note), h('button', { class: 'btn primary', type: 'submit' }, t('common.add'))));
+          const ask = o.requests.find(q => q.n === cur.n) || {};
+          if (!f.title.value.trim() && !shot) { f.title.focus(); NL.toast(t('offer.needOne'), 'error'); return; }
+          btn.disabled = true;
+          try {
+            let image = shot ? cur.image || '' : '', imageUrl = shot;
+            if (fresh) { const r = await API.call('offerImage', { orderId: o.id, jpeg: shot.split(',')[1] }); image = r.image; }
+            const next = { n: cur.n, kind: cur.kind, image, imageUrl };
+            for (const k in f) next[k] = f[k].value.trim();
+            if (!next.title) next.title = ask.title || '';
+            addDraft(next, index); close();
+          } catch (err) { NL.toastErr(err); btn.disabled = false; }
+        } },
+        h('h3', { class: 'sheet-title' }, t('offer.kind.' + cur.kind) + ' · №' + cur.n),
+        h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('offer.image')), shotBox, file, h('span', { class: 'field-hint' }, t('offer.imageSafe'))),
+        field('form.title', f.title), field('form.author', f.author),
+        h('div', { class: 'grid2' }, field('form.year', f.year), field('offer.shelf', f.shelf)),
+        field('offer.inv', f.catalogId, 'offer.invHint'), field('offer.note', f.note), btn), { onClose: () => document.removeEventListener('paste', onPaste) });
       }
+
       async function save(send) {
         if (send && !draft.length) { NL.toast(t('err.offers_empty'), 'error'); return; }
         if (send && !(await NL.confirmSheet(t('offer.sendAsk'), t('offer.sendAskText'), t('offer.send')))) return;
         try {
-          o = await API.call('saveOffers', { orderId: o.id, offers: draft, send });
+          o = await API.call('saveOffers', { orderId: o.id, offers: draft.map(f => Object.assign({}, f, { imageUrl: undefined })), send });
           draft = o.offers.map(f => Object.assign({}, f));
           NL.toast(send ? t('offer.sent') : t('offer.saved'), 'ok');
           draw();
         } catch (e) { NL.toastErr(e); }
       }
       drawDraft();
-      return h('div', { class: 'stack' }, h('h3', { class: 'section-title' }, t('offer.builder')), box, draftBox);
+      return h('div', { class: 'stack' }, h('h3', { class: 'section-title' }, t('offer.builder')), h('p', { class: 'muted small' }, t('offer.builderHint')), box, draftBox);
     }
 
     function selectedView() {
@@ -303,7 +335,7 @@
       return h('div', { class: 'stack' },
         h('h3', { class: 'section-title' }, t('staff.selectedByReader'), h('span', { class: 'muted' }, ' · ' + sel.length)),
         sel.length ? h('div', { class: 'book-grid' }, sel.map(f => NL.bookCard(f, {
-          compact: true, badge: f.reservedBy === o.id ? h('span', { class: 'tag tag-found' }, icon('lock', 12), t('staff.reservedHere')) : null
+          compact: true, badge: heldTag(f) || (f.catalogId ? h('span', { class: 'tag tag-found' }, t('offer.invN', { n: f.catalogId })) : null)
         }))) : NL.empty('staff.nothingSelected'),
         other.length ? h('details', { class: 'card pad details' }, h('summary', null, t('staff.notSelected'), h('span', { class: 'muted' }, ' · ' + other.length)),
           other.map(f => h('div', { class: 'req-row' }, h('b', null, f.title), h('span', { class: 'muted small' }, t('offer.kind.' + f.kind) + (f.shelf ? ' · ' + f.shelf : ''))))) : null);
@@ -365,78 +397,42 @@
     return page(t('returns.title'), '/staff/returns', h('div', { class: 'page stack' }, h('p', { class: 'muted lead' }, t('returns.lead')), box));
   });
 
-  /* ---------- Қор базасы ---------- */
-  NL.route('/staff/catalog', async () => {
+  /* ---------- QR сканер ---------- */
+  NL.route('/staff/scan', async () => {
     const g = guard(); if (g) return g;
-    const st = await API.call('catalogStats');
-    const aliases = window.NL_DICT.csvAliases;
-    let mode = 'replace';
-    const modeSeg = h('div', { class: 'segmented' });
-    const drawMode = () => modeSeg.replaceChildren(...['replace', 'append'].map(m => h('button', { class: m === mode ? 'on' : '', type: 'button', onclick: () => { mode = m; drawMode(); } }, t('catalog.mode.' + m))));
-    drawMode();
-
-    const file = h('input', { type: 'file', accept: '.csv,text/csv,text/plain', class: 'input' });
-    const url = h('input', { class: 'input', placeholder: 'https://docs.google.com/spreadsheets/d/…' });
-    const results = h('div', { class: 'book-grid' });
-    const qIn = h('input', { type: 'search', placeholder: t('catalog.searchPh') });
-
-    /* Үлкен қор бөлшектеп жіберіледі. Соңғы қадамға дейін қазіргі қор өзгермейді. */
-    async function runImport(btn, source, getText) {
-      const label = btn.textContent;
+    const video = h('video', { class: 'scan-video', muted: true, playsInline: true, hidden: true });
+    video.setAttribute('playsinline', '');
+    const hint = h('p', { class: 'muted small center-text' }, t('scan.hint'));
+    const btn = h('button', { class: 'btn primary wide', onclick: () => start() }, icon('camera', 20), t('scan.start'));
+    let last = '';
+    function open(n) { if (navigator.vibrate) navigator.vibrate(60); NL.go('/staff/order/' + n); }
+    async function start() {
       btn.disabled = true;
       try {
-        btn.textContent = t('catalog.reading');
-        const rows = NL.parseCSV(await getText()), head = rows.shift(), total = rows.length, step = 1000;
-        if (!total) throw new NL.ApiError('import_empty');
-        const { importId, base } = await API.call('catalogImportStart', { mode });
-        for (let i = 0; i < total; i += step) {
-          btn.textContent = t('catalog.progress', { p: Math.floor(i / total * 100) });
-          await API.call('catalogImportChunk', { importId, offset: base + i, table: [head].concat(rows.slice(i, i + step)), aliases });
-        }
-        btn.textContent = t('catalog.finishing');
-        const r = await API.call('catalogImportFinish', { importId, mode, source });
-        NL.toast(t('catalog.imported', { n: r.imported }), 'ok');
-        NL.refresh();
-      } catch (e) { NL.toastErr(e); btn.disabled = false; btn.textContent = label; }
+        if (!navigator.mediaDevices) throw new Error('no camera');
+        await NL.scan(video, text => {
+          const n = NL.orderFromCode(text);
+          if (n) open(n);
+          else if (text !== last) { last = text; NL.toast(t('scan.other'), 'error'); }
+        });
+        video.hidden = false; btn.hidden = true;
+        hint.textContent = t('scan.aim');
+        Store.set('scanOk', true);
+      } catch (e) {
+        console.warn(e); Store.del('scanOk'); btn.disabled = false;
+        hint.textContent = t(e && e.name === 'NotAllowedError' ? 'scan.denied' : 'scan.noCamera');
+      }
     }
-    return page(t('catalog.title'), '/staff/catalog', h('div', { class: 'page wide stack' },
-      h('div', { class: 'count-grid' },
-        h('div', { class: 'card count-card tone-blue' }, h('span', { class: 'count-ic' }, icon('library', 20)), h('b', { class: 'count-n' }, String(st.count)), h('span', { class: 'count-l' }, t('catalog.count'))),
-        h('div', { class: 'card count-card tone-lav' }, h('span', { class: 'count-ic' }, icon('lock', 20)), h('b', { class: 'count-n' }, String(st.reserved)), h('span', { class: 'count-l' }, t('catalog.reservedCount')))),
-      h('div', { class: 'two-col' },
-        h('div', { class: 'stack' },
-          h('div', { class: 'card pad stack' },
-            h('h3', { class: 'card-title' }, icon('search', 20), t('catalog.searchTitle')),
-            h('form', { class: 'search-pill', onsubmit: async e => {
-              e.preventDefault();
-              results.replaceChildren(NL.spinner());
-              try {
-                const r = await API.call('catalogSearch', { q: qIn.value, limit: 20 });
-                results.replaceChildren(...(r.items.length ? r.items.map(c => NL.bookCard(c, { compact: true,
-                  badge: c.reservedBy ? h('span', { class: 'tag tag-notfound' }, t('catalog.reserved', { id: c.reservedBy })) : h('span', { class: 'tag tag-found' }, t('catalog.free')) })) : [NL.empty('catalog.nothing')]));
-              } catch (err) { results.replaceChildren(h('p', { class: 'muted' }, NL.errText(err))); }
-            } }, icon('search', 20), qIn, h('button', { class: 'circle-btn sm soft', type: 'submit', 'aria-label': t('common.search') }, icon('arrowRight', 18))),
-            h('p', { class: 'muted small' }, t('catalog.fuzzyHint'))),
-          results),
-        h('div', { class: 'stack' },
-          h('div', { class: 'card pad stack' },
-            h('h3', { class: 'card-title' }, icon('upload', 20), t('catalog.csvTitle')),
-            h('p', { class: 'muted small' }, t('catalog.columns')),
-            modeSeg, file,
-            h('button', { class: 'btn primary', onclick: e => {
-              const f = file.files[0];
-              if (!f) { NL.toast(t('catalog.chooseFile'), 'error'); return; }
-              runImport(e.currentTarget, 'csv', () => f.text());
-            } }, t('catalog.upload'))),
-          h('div', { class: 'card pad stack' },
-            h('h3', { class: 'card-title' }, icon('grid', 20), t('catalog.sheetTitle')),
-            h('p', { class: 'muted small' }, t('catalog.sheetHint')),
-            url,
-            h('button', { class: 'btn soft', onclick: e => {
-              if (!url.value.trim()) { url.focus(); return; }
-              runImport(e.currentTarget, 'sheets', async () => (await API.call('catalogSheet', { url: url.value.trim() })).csv);
-            } }, t('catalog.sheetBtn'))),
-          h('div', { class: 'card soft-card pad' }, h('p', { class: 'small' }, t('catalog.safeNote')))))));
+    /* Қол сканері де осы өріске жазады */
+    const input = h('input', { class: 'input', placeholder: t('form.orderPh'), autocomplete: 'off', maxLength: 200 });
+    if (Store.get('scanOk', false)) start();
+    return page(t('scan.title'), '/staff/scan', h('div', { class: 'page stack' },
+      h('div', { class: 'card pad stack' }, video, hint, btn),
+      h('form', { class: 'card pad stack', onsubmit: e => {
+        e.preventDefault();
+        const n = NL.orderFromCode(input.value, true);
+        if (n) open(n); else { NL.toast(t('scan.badNumber'), 'error'); input.select(); }
+      } }, field('scan.manual', input, 'scan.manualHint'), h('button', { class: 'btn soft', type: 'submit' }, t('scan.open')))));
   });
 
   /* ---------- Журнал ---------- */
@@ -485,7 +481,7 @@
     const g = guard(); if (g) return g;
     const r = await API.call('staffNotifications');
     if (r.unread) API.call('staffMarkRead').then(() => NL.setUnread(0)).catch(() => { /* - */ });
-    return page(t('notifs.title'), '/staff', h('div', { class: 'page stack' },
+    return page(t('notifs.title'), '/staff', h('div', { class: 'page stack' }, NL.pushCard('staff', true),
       r.items.length ? h('div', { class: 'card list-card' }, r.items.map(n => NL.notifRow(n, true))) : NL.empty('notifs.empty', 'night')));
   });
 
@@ -589,8 +585,20 @@
             try { const r = await API.call('runTick'); NL.toast(t('set.tickDone', r), 'ok'); } catch (e) { NL.toastErr(e); }
           } }, icon('rotate', 16), t('set.runTick')))),
       h('button', { class: 'btn primary wide', type: 'submit' }, t('common.save'))),
-      backupBox));
+      posterCard(), backupBox));
   });
+
+  /* Кітапхана қабырғасына ілетін QR-код */
+  function posterCard() {
+    return h('div', { class: 'card pad stack' }, h('h3', { class: 'card-title' }, icon('qr', 20), t('qr.posterTitle')),
+      h('p', { class: 'muted small' }, t('qr.posterHint')), NL.qrHolder(NL.siteUrl()),
+      h('div', null, h('button', { type: 'button', class: 'btn soft', onclick: async () => {
+        try {
+          const code = await NL.qr(NL.siteUrl());
+          NL.print(h('div', { class: 'poster' }, h('h1', null, t('app.name')), h('p', null, t('app.org')), code, h('h2', null, t('qr.posterText')), h('p', null, NL.siteUrl().replace(/^https?:\/\//, ''))));
+        } catch (e) { NL.toastErr(e); }
+      } }, icon('printer', 18), t('qr.print'))));
+  }
 
   /* ---------- Сақтық көшірме ---------- */
   function backupCard(first) {

@@ -9,7 +9,10 @@ const CRON_SECRET = Deno.env.get('NL_CRON_SECRET') || '';
 const BASE = Deno.env.get('SUPABASE_URL') || '';
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const FUNCTION_URL = BASE + '/functions/v1/nl-api';
-const BUCKET = 'nl-backups';
+const BUCKET = 'nl-backups', IMAGES = 'nl-images';
+/* Push қызметтері сервер иесімен байланысатын мекенжай ретінде сайт сілтемесін алады */
+const SITE = Deno.env.get('NL_SITE_URL') || 'https://bynurlykhan.github.io/night-library/';
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const tx = (fn: (q: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) => Promise<unknown>) =>
   sql.begin(async (t) => {
@@ -38,6 +41,17 @@ const storage = {
   remove: (names: string[]) => store('DELETE', `object/${BUCKET}`, JSON.stringify({ prefixes: names }))
 };
 
+/* Скриндер де жабық қоймада: оқырман тек уақытша сілтеме алады */
+const images = {
+  put: (name: string, bytes: Uint8Array) => store('POST', `object/${IMAGES}/${name}`, bytes as unknown as BodyInit, 'image/jpeg'),
+  sign: async (names: string[], seconds: number) => {
+    const r = await store('POST', `object/sign/${IMAGES}`, JSON.stringify({ expiresIn: seconds, paths: names }));
+    return Object.fromEntries(r.filter((x: { signedURL?: string }) => x.signedURL)
+      .map((x: { path: string; signedURL: string }) => [x.path, `${BASE}/storage/v1${x.signedURL}`]));
+  },
+  remove: (names: string[]) => store('DELETE', `object/${IMAGES}`, JSON.stringify({ prefixes: names }))
+};
+
 const handle = createHandler({
   tx,
   env: {
@@ -47,12 +61,13 @@ const handle = createHandler({
     kdf: (salt: string, pass: string, iterations: number) => pbkdf2Sync(pass, salt, iterations, 32, 'sha256').toString('hex'),
     uuid: () => crypto.randomUUID().replace(/-/g, ''),
     gzip: async (s: string) => new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()),
-    storage,
+    storage, images, site: SITE,
+    later: (p: Promise<unknown>) => EdgeRuntime.waitUntil(p),
     /* Бастапқы баптауда pg_cron тапсырмалары мен көшірме қоймасын орнатады */
     afterSchema: async () => {
       const buckets = await store('GET', 'bucket');
-      if (!buckets.some((b: { id: string }) => b.id === BUCKET)) {
-        await store('POST', 'bucket', JSON.stringify({ id: BUCKET, name: BUCKET, public: false }));
+      for (const id of [BUCKET, IMAGES]) {
+        if (!buckets.some((b: { id: string }) => b.id === id)) await store('POST', 'bucket', JSON.stringify({ id, name: id, public: false }));
       }
       await sql.unsafe('create extension if not exists pg_cron');
       await sql.unsafe('create extension if not exists pg_net');

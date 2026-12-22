@@ -1,5 +1,5 @@
 import { gunzipSync } from 'node:zlib';
-import { make, env, files, flags, sha256, ok, done } from './env.mjs';
+import { make, files, flags, images, sent, jobs, sha256, ok, done } from './env.mjs';
 const { pg, handle } = await make();
 let NOW = Date.parse('2026-12-18T10:00:00+05:00'); Date.now = () => NOW;
 const at = s => { NOW = Date.parse(s + '+05:00'); };
@@ -17,46 +17,21 @@ await pg.query(`insert into nl_catalog(id,title,author) values ('OLD1','Көшп
 ok((await handle({ action: '__setup' }, {})).error === 'forbidden', 'setup needs secret');
 ok((await sys('__setup')).data?.adminCreated === false, 'upgrade keeps existing admin');
 ok((await sys('__setup')).ok, 'setup can be repeated');
-ok((await one(`select count(*)::int n from nl_settings where key like 'catalog%'`)).n === 0, 'API settings removed');
 let tok = (await call('login', { login: 'admin', password: 'admin12345' })).data?.token;
 ok(!!tok, 'login with legacy hash');
 ok((await one('select hash from nl_users')).hash.startsWith('pbkdf2$600000$'), 'hash upgraded to pbkdf2');
 tok = (await call('login', { login: 'admin', password: 'admin12345' })).data?.token; ok(!!tok, 'login with new hash');
-ok((await call('catalogSearch', { q: 'кошпендилер' }, tok)).data.items[0]?.id === 'OLD1', 'old catalog row searchable');
 ok((await call('dashboard', {}, 'nope')).error === 'session_expired', 'bad token refused');
-for (const a of ['catalogSearch', 'catalogStats', 'catalogImportStart', 'catalogImportChunk', 'catalogImportFinish', 'catalogSheet', 'backupNow', 'backupList'])
-  if ((await call(a, { importId: 'a'.repeat(32), table: [['title'], ['x']] })).ok) ok(false, a + ' open to public!');
-ok(true, 'catalog and backup actions need login');
-
-/* --- Импорт --- */
-const imp = async (rows, mode) => {
-  const s = (await call('catalogImportStart', { mode }, tok)).data;
-  let off = s.base;
-  for (let i = 0; i < rows.length; i += 2) {
-    const c = await call('catalogImportChunk', { importId: s.importId, offset: off + i, table: [['атауы', 'авторы', 'шифры', 'id', 'isbn'], ...rows.slice(i, i + 2)], aliases: { title: ['атауы'], author: ['авторы'], shelf: ['шифры'] } }, tok);
-    if (!c.ok) return c;
-  }
-  return call('catalogImportFinish', { importId: s.importId, mode }, tok);
-};
-const base = [['Абай жолы', 'Мұхтар Әуезов', 'A1', 'B1', '978-601-1234-56-7'], ['Мастер и Маргарита', 'Булгаков', 'B2', 'B2', ''], ['Қан мен тер', 'Әбдіжәміл Нұрпейісов', 'C3', 'B3', '']];
-ok((await imp(base, 'replace')).data.imported === 3, 'import');
-ok((await call('catalogStats', {}, tok)).data.count === 3, 'replace removed the old row');
-const find = async q => (await call('catalogSearch', { q }, tok)).data.items.map(i => i.id);
-for (const [q, id] of [['ауэзов', 'B1'], ['Әуезов абай', 'B1'], ['абай жолы', 'B1'], ['9786011234567', 'B1'], ['978-601-1234', 'B1'], ['Маргорита', 'B2'], ['нурпеисов', 'B3'], ['кан мен тер', 'B3'], ['аб', 'B1']])
-  { const r = await find(q); ok(r[0] === id, `search "${q}" → ${r}`); }
-ok((await find('квантовая физика')).length === 0 && (await find('%')).length === 0 && (await find('')).length === 0, 'no false hits');
-ok((await imp([['X', 'Y', 'Z', '', '']], 'append')).data.imported === 1 && (await call('catalogStats', {}, tok)).data.count === 4, 'append without id');
-ok((await imp([['X2', 'Y', 'Z', 'B1', '']], 'append')).ok, 'append with an existing id does not fail');
-await imp(base, 'replace');
-ok((await call('catalogImportChunk', { importId: 'a'.repeat(32), offset: 0, table: [['foo'], ['x']] }, tok)).error === 'import_no_columns', 'no title column');
-ok((await call('catalogSheet', { url: 'http://169.254.169.254/spreadsheets/d/abc' }, tok)).error === 'sheet_access', 'only Google Sheets links are fetched');
+for (const a of ['offerImage', 'staffPush', 'backupNow', 'backupList', 'saveOffers', 'getOrder', 'transition', 'tonight', 'log', 'dashboard'])
+  ok((await call(a, {})).error === 'auth_required', a + ' needs login');
+for (const a of ['catalogSearch', 'catalogImportStart', 'catalogSheet']) ok((await call(a, {}, tok)).error === 'unknown_action', a + ' is gone');
 
 /* --- Тапсырыс жолы --- */
 const items = [{ title: 'Абай жолы', author: 'Ауэзов', language: 'kk', subject: 'Роман' }];
 const ids = [];
 for (const t of ['111', '222', '333', '444']) ids.push((await call('createOrder', { ticket: t, items })).data.orderId);
 const [A, B, C, D] = ids; ok(A === 'ТК-2026-00001' && D === 'ТК-2026-00004', 'order numbers');
-for (const id of [A, B, C]) ok((await call('saveOffers', { orderId: id, send: true, offers: [{ n: 1, kind: 'found', catalogId: 'B1', title: 'Абай жолы' }] }, tok)).data?.status === 'awaiting_choice', 'offers sent ' + id);
+for (const id of [A, B, C]) ok((await call('saveOffers', { orderId: id, send: true, offers: [{ n: 1, kind: 'found', catalogId: id === B ? ' b 1' : 'B1', shelf: '84(5К)', title: 'Абай жолы' }] }, tok)).data?.status === 'awaiting_choice', 'offers sent ' + id);
 const off = async (id, t) => (await call('readerOrders', { pairs: [{ orderId: id, ticket: t }] })).data.orders[0].offers[0].id;
 const conf = async (id, t, x) => call('readerConfirm', { orderId: id, ticket: t, name: 'Оқырман Бір', visitDate: '2026-12-18', visitTime: '20:00', selected: [await off(id, t)], ...x });
 ok((await conf(A, '111')).data?.status === 'confirmed', 'A confirmed');
@@ -64,14 +39,14 @@ ok((await conf(B, '222')).error === 'item_reserved', 'double booking blocked');
 ok((await call('readerNotifications', { pairs: [{ orderId: A, ticket: '111' }] })).data.unread === 3, 'reader notifications');
 await call('readerMarkRead', { pairs: [{ orderId: A, ticket: '111' }] });
 ok((await call('readerNotifications', { pairs: [{ orderId: A, ticket: '111' }] })).data.unread === 0, 'marked read');
-ok((await call('getOrder', { orderId: B }, tok)).data.offers[0].reservedBy === A, 'librarian sees reservation');
+const held = async (id, f) => (await call('saveOffers', { orderId: id, offers: [{ n: 1, kind: 'found', title: 'Абай жолы', ...f }] }, tok)).data.offers[0].heldBy;
+ok((await call('getOrder', { orderId: B }, tok)).data.offers[0].heldBy?.id === A && (await call('getOrder', { orderId: A }, tok)).data.offers[0].heldBy === null, 'librarian sees reservation');
+ok(JSON.stringify(await held(D, { shelf: '84(5к)' })) === JSON.stringify({ id: A, exact: false }), 'same shelf mark is only a warning');
+ok(await held(D, { catalogId: 'B2', shelf: '84(5к)' }) === null && await held(D, {}) === null, 'another copy is free');
 ok((await call('dashboard', {}, tok)).data.orders.length === 4 && (await call('dashboard', {}, tok)).data.counts.tonight === 1, 'dashboard');
 ok((await call('tonight', {}, tok)).data.orders[0]?.items.length === 1, 'tonight');
 ok((await call('staffNotifications', {}, tok)).data.unread === 5, 'staff notifications');
 await call('staffMarkRead', {}, tok); ok((await call('staffNotifications', {}, tok)).data.unread === 0, 'staff marked read');
-await imp([['Мүлде басқа', 'Автор', 'Q', 'N1', '']], 'replace');
-ok((await one(`select "reservedBy" r from nl_catalog where id='B1'`))?.r === A, 'reserved book survives a new import');
-await imp(base, 'replace'); ok((await one(`select "reservedBy" r from nl_catalog where id='B1'`)).r === A, 're-import keeps reservation');
 
 at('2026-12-18T16:00:30');
 ok((await call('createOrder', { ticket: '555', items })).error === 'accept_closed', 'closed at 16:00');
@@ -82,14 +57,59 @@ at('2026-12-18T21:00:00'); tok = (await call('login', { login: 'admin', password
 at('2026-12-18T23:31:00'); ok((await call('runTick', {}, tok)).data?.returned === 1, 'auto return');
 const g = (await call('returnList', {}, tok)).data.groups; ok(g.length === 1 && (await call('dashboard', {}, tok)).data.counts.toReturn === 1, 'return list');
 ok((await call('markReturned', { offerId: g[0].items[0].offerId }, tok)).data?.groups.length === 0, 'item returned');
-ok((await one(`select "reservedBy" r from nl_catalog where id='B1'`)).r === '', 'book released');
+
+/* --- Скрин --- */
+at('2026-12-21T09:30:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 7)]).toString('base64');
+ok((await call('offerImage', { orderId: D, jpeg: Buffer.from('<svg onload=alert(1)>'.repeat(20)).toString('base64') }, tok)).error === 'image_bad', 'only JPEG is accepted');
+ok((await call('offerImage', { orderId: D, jpeg: '%%%' }, tok)).error === 'image_bad', 'broken base64 refused');
+ok((await call('offerImage', { orderId: D, jpeg: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(1300000)]).toString('base64') }, tok)).error === 'image_big', 'size limit');
+ok((await call('offerImage', { orderId: A, jpeg }, tok)).error === 'bad_status', 'closed order takes no images');
+const im = (await call('offerImage', { orderId: D, jpeg }, tok)).data, extra = (await call('offerImage', { orderId: D, jpeg }, tok)).data;
+ok(/^202600004\/[0-9a-f]{32}\.jpg$/.test(im?.image) && images.has(im.image), 'image stored');
+const so = (await call('saveOffers', { orderId: D, send: true, offers: [{ n: 1, kind: 'found', image: im.image }, { n: 1, kind: 'found', title: 'x', image: '202600001/' + 'a'.repeat(32) + '.jpg' }] }, tok)).data;
+ok(so.offers[0].title === 'Абай жолы' && so.offers[0].imageUrl, 'screenshot alone is enough');
+ok(so.offers[1].image === '', 'image of another order refused');
+ok((await call('readerOrders', { pairs: [{ orderId: D, ticket: '444' }] })).data.orders[0].offers[0].imageUrl?.startsWith('data:'), 'reader sees the screenshot');
+
+/* --- Push --- */
+const dhk = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+const p256dh = Buffer.from(await crypto.subtle.exportKey('raw', dhk.publicKey)).toString('base64url');
+const sub = (x, host) => ({ endpoint: `https://${host || 'fcm.googleapis.com'}/fcm/send/${x}`, keys: { p256dh, auth: Buffer.alloc(16, 1).toString('base64url') } });
+const pr = (id, t, sb) => call('readerPush', { pairs: [{ orderId: id, ticket: t }], sub: sb, lang: 'ru' });
+const flushPush = async () => { while (jobs.length) await jobs.pop(); return sent.splice(0); };
+await flushPush();
+ok(/^[\w-]{87}$/.test((await call('status')).data.pushKey) && !JSON.stringify(await call('getSettings', {}, tok)).includes('vapid'), 'public key only');
+ok((await pr(D, '444', sub('r1'))).data?.count === 1, 'reader subscribed');
+ok((await pr(D, 'wrong', sub('r9'))).data?.count === 0, 'wrong ticket gets nothing');
+for (const h of ['169.254.169.254', 'evil.com', 'fcm.googleapis.com.evil.com', 'localhost']) ok((await pr(D, '444', sub('x', h))).error === 'push_bad', 'refused: ' + h);
+ok((await call('staffPush', { sub: sub('s1') }, tok)).ok, 'staff subscribed');
+await call('createOrder', { ticket: '777', items }, '', '2.2.2.2'); let ps = await flushPush();
+ok(ps.length === 1 && ps[0].url.endsWith('/s1') && ps[0].headers.Authorization.startsWith('vapid t='), 'new order → staff push only');
+ok(!Buffer.from(ps[0].body).includes('n_new_request'), 'push body is encrypted');
+await call('saveOffers', { orderId: D, send: true, offers: [{ n: 1, kind: 'found', title: 'Абай жолы' }] }, tok); ps = await flushPush();
+ok(ps.length === 1 && ps[0].url.endsWith('/r1'), 'list ready → reader push');
+await call('saveOffers', { orderId: D, offers: [{ n: 1, kind: 'found', title: 'Абай жолы' }] }, tok); ok((await flushPush()).length === 0, 'draft sends nothing');
+flags.pushStatus = 500; const ce = console.error; console.error = () => {};
+await call('saveOffers', { orderId: D, send: true, offers: [{ n: 1, kind: 'found', title: 'Абай жолы' }] }, tok); await flushPush(); console.error = ce;
+ok((await one('select count(*)::int n from nl_push')).n === 2, 'temporary failure keeps the device');
+flags.pushStatus = 410; await call('saveOffers', { orderId: D, send: true, offers: [{ n: 1, kind: 'found', title: 'Абай жолы' }] }, tok); await flushPush(); flags.pushStatus = 201;
+ok((await one('select count(*)::int n from nl_push')).n === 1, 'dead device removed');
+for (let i = 0; i < 13; i++) { NOW += 1000; await pr(D, '444', sub('m' + i)); }
+ok((await one(`select count(*)::int n from nl_push where target like 'order:%'`)).n === 10, 'ten devices per order');
+await call('pushOff', { endpoint: sub('s1').endpoint, scope: 'staff' }); await call('createOrder', { ticket: '778', items }, '', '2.2.2.2');
+ok((await flushPush()).length === 0, 'switched off');
+at('2026-12-21T16:01:00'); await sys('__tick'); ps = await flushPush(); ok(ps.length === 10, 'auto cancel → push ' + ps.length);
+at('2026-12-22T17:00:00'); await sys('__backup'); ok(images.size === 0 && (await one('select count(*)::int n from nl_images')).n === 0, 'unused screenshots cleaned');
+
+tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
 
 /* --- Журнал, баптау, пайдаланушылар --- */
 const lg = async f => (await call('log', f, tok)).data;
 const all = await lg({}); ok(all.total === all.items.length && all.total > 15, 'log ' + all.total);
-const c1 = await lg({ status: 'cancelled' }); ok(c1.total === 2 && c1.items.length === 2, 'log filter by status');
+const c1 = await lg({ status: 'cancelled' }); ok(c1.total === 3 && c1.items.length === 3, 'log filter by status');
 ok((await lg({ orderId: 'tk-2026-00001' })).items.every(l => l.orderId === A), 'log filter by order');
-ok((await lg({ from: '2026-12-19' })).total === 0 && (await lg({ actor: 'Әкімші' })).total > 3, 'log filter by date and staff');
+ok((await lg({ from: '2026-12-23' })).total === 0 && (await lg({ to: '2026-12-17' })).total === 0 && (await lg({ actor: 'Әкімші' })).total > 3, 'log filter by date and staff');
 for (const s of ['delete from nl_log', `update nl_log set actor='x'`, 'truncate nl_log']) { let e = 0; try { await pg.query(s); } catch { e = 1; } ok(e, 'log immutable: ' + s.slice(0, 8)); }
 ok((await call('saveSettings', { values: { maxItems: '7', catalogMode: 'api' } }, tok)).data?.values.maxItems === '7', 'settings saved');
 ok((await call('addUser', { login: 'lib1', name: 'Кітапханашы', password: 'kitap12345' }, tok)).data?.users.length === 2, 'add user');
@@ -101,12 +121,12 @@ await call('setUserActive', { id: lu.id, active: false }, tok); ok((await call('
 await call('logout', {}, lib);
 
 /* --- Шектеулер --- */
-at('2026-12-21T10:00:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+at('2026-12-23T10:00:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
 const codes = []; for (let i = 0; i < 7; i++) codes.push((await call('login', { login: 'admin', password: 'bad' + i }, '', '9.9.9.9')).error);
 ok(codes.join() === [...Array(5).fill('bad_login'), 'too_many_requests', 'too_many_requests'].join(), 'login blocked after 5');
 ok((await call('login', { login: 'admin', password: 'admin12345' }, '', '9.9.9.9')).error === 'too_many_requests', 'right password also waits');
 ok((await call('login', { login: 'admin', password: 'admin12345' }, '', '8.8.8.8')).ok, 'other place not blocked');
-at('2026-12-21T10:16:00'); ok((await call('login', { login: 'admin', password: 'admin12345' }, '', '9.9.9.9')).ok, 'unblocked after 15 min');
+at('2026-12-23T10:16:00'); ok((await call('login', { login: 'admin', password: 'admin12345' }, '', '9.9.9.9')).ok, 'unblocked after 15 min');
 for (let i = 0; i < 40; i++) await call('login', { login: 'admin', password: 'admin12345' }, '', '7.7.7.7');
 ok((await call('login', { login: 'admin', password: 'admin12345' }, '', '7.7.7.7')).ok, 'successful logins are not counted');
 const o1 = []; for (let i = 0; i < 6; i++) o1.push((await call('createOrder', { ticket: 'AB-9', items }, '', '5.5.5.' + i)).error || 'ok');
@@ -119,10 +139,10 @@ ok(g3.join() === 'ok,ok,too_many_requests' && (await call('readerOrders', { pair
 let okN = 0; for (let i = 0; i < 80; i++) if ((await call('readerNotifications', { pairs: [{ orderId: A, ticket: '111' }] }, '', '3.3.3.3')).ok) okN++;
 ok(okN === 80, 'normal polling never blocked');
 ok((await pg.query('select key from nl_rate')).rows.every(r => /^\w+:[0-9a-f]{40}$/.test(r.key)), 'no plain IP or ticket stored');
-at('2026-12-23T10:00:00'); await sys('__tick'); ok((await one('select count(*)::int n from nl_rate')).n === 0, 'old counters cleaned');
+at('2026-12-25T10:00:00'); await sys('__tick'); ok((await one('select count(*)::int n from nl_rate')).n === 0, 'old counters cleaned');
 
 /* --- Көшірме және қалпына келтіру --- */
-at('2026-12-23T11:00:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
+files.clear(); at('2026-12-25T11:00:00'); tok = (await call('login', { login: 'admin', password: 'admin12345' })).data.token;
 ok((await handle({ action: '__backup' }, {})).error === 'forbidden', 'backup needs secret');
 for (let i = 0; i < 33; i++) { NOW += 1000; await sys('__backup'); }
 ok(files.size === 30, 'keeps 30 copies');
