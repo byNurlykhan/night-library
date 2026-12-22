@@ -3,7 +3,7 @@
  * Сервер (Supabase) сұраныстары кэштелмейді: уақыт пен деректер әрқашан серверден алынады.
  * Жаңа нұсқа жариялағанда VERSION мәнін өзгертіңіз.
  */
-const VERSION = 'nl-v11';
+const VERSION = 'nl-v12';
 const FONTS = 'nl-fonts';   /* қаріптер нұсқа ауысқанда да сақталады */
 const SHELL = [
   './', './index.html', './config.js', './manifest.json', './css/styles.css',
