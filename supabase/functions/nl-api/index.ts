@@ -11,7 +11,7 @@ const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const FUNCTION_URL = BASE + '/functions/v1/nl-api';
 const BUCKET = 'nl-backups', IMAGES = 'nl-images';
 /* Push қызметтері сервер иесімен байланысатын мекенжай ретінде сайт сілтемесін алады */
-const SITE = Deno.env.get('NL_SITE_URL') || 'https://bynurlykhan.github.io/night-library/';
+const SITE = Deno.env.get('NL_SITE_URL') || 'https://nlrk.info/';
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const tx = (fn: (q: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) => Promise<unknown>) =>
