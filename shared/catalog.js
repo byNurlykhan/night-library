@@ -1,11 +1,7 @@
 /*
- * Түнгі кітапхана — ішкі база (каталог) модулі.
- * Apps Script-те Catalog.gs деп көшіріледі, демо режимде браузерде жүреді.
- *
- * Екі көз бар:
- *   searchLocal — Catalog парағының ішінде жуық (қате терілсе де табатын) іздеу;
- *   searchApi   — кітапхананың электрондық каталогының API-і (кейін қосу үшін дайын адаптер).
- * Режимді әкімші баптауда ауыстырады: catalogMode = local | api.
+ * Түнгі кітапхана — қор модулі: жуық іздеу және кестені ішкі пішімге келтіру.
+ * Қор тек файлдан жүктеледі. Кітапхананың электрондық каталогына тікелей қосылу әдейі жоқ:
+ * кітапхана базасы кибершабуылдан қорғалу үшін сыртқа ашылмайды.
  */
 var NLCatalog = (function () {
   /* Қазақ әріптерін орыс/латын баламасына жақындатамыз, сонда «Әуезов» пен «Ауэзов» бір-біріне жақын болады */
@@ -86,24 +82,17 @@ var NLCatalog = (function () {
   }
 
   /*
-   * Электрондық каталог API адаптері.
-   * catalogApiUrl ішінде {q} орнына іздеу сөзі қойылады, мысалы:
-   *   https://catalog.example.kz/api/search?query={q}&limit={limit}
-   * Жауап массив не { items: [...] } болуы керек. Әр жазбада: id, title, author, year, isbn, shelf.
-   * Басқа пішім болса, тек осы функциядағы mapItem бөлігін өзгерту жеткілікті.
+   * Postgres-тегі іздеу кілті (nl_catalog.search бағаны). Кирилл әріптері латынға бірге-бір ауысады:
+   * pg_trgm кеңейтімі дерекқор локаліне тәуелсіз жұмыс істейді.
    */
-  function searchApi(host, S, q, limit) {
-    var url = String(S.catalogApiUrl).replace('{q}', encodeURIComponent(q)).replace('{limit}', String(limit || 20));
-    var headers = S.catalogApiKey ? { Authorization: 'Bearer ' + S.catalogApiKey } : {};
-    var data = host.fetchJson(url, headers);
-    var arr = Array.isArray(data) ? data : (data && (data.items || data.results || data.records)) || [];
-    return arr.slice(0, limit || 20).map(function mapItem(r) {
-      return { id: String(r.id || r.inventory || r.barcode || ''), title: r.title || r.name || '',
-        author: r.author || r.authors || '', year: String(r.year || r.date || ''), isbn: r.isbn || '',
-        language: r.language || '', subject: r.subject || '', shelf: r.shelf || r.location || r.cipher || '',
-        reservedBy: '' };
-    });
+  var LAT = { 'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ж': 'j', 'з': 'z', 'и': 'i', 'к': 'k',
+    'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'h',
+    'ц': 'c', 'ч': 'x', 'ш': 'w', 'щ': 'w', 'ю': 'y', 'я': 'q' };
+  function key(s) {
+    return normalize(s).split('').map(function (ch) { return LAT[ch] || ch; }).join('');
   }
+  function isbnDigits(s) { return String(s || '').replace(/[^0-9xX]/g, '').toLowerCase(); }
+  function searchKey(r) { return (key(r.title + ' ' + r.author) + ' ' + isbnDigits(r.isbn)).trim(); }
 
   /* CSV не Sheets кестесін ішкі пішімге келтіру. aliases сөздіктен келеді: { title: ['атауы','название',...] } */
   function mapTable(table, aliases) {
@@ -122,5 +111,6 @@ var NLCatalog = (function () {
     }).filter(function (o) { return o.title; });
   }
 
-  return { normalize: normalize, searchLocal: searchLocal, searchApi: searchApi, mapTable: mapTable };
+  return { normalize: normalize, key: key, isbnDigits: isbnDigits, searchKey: searchKey,
+    searchLocal: searchLocal, mapTable: mapTable };
 })();

@@ -1,0 +1,20 @@
+// scripts/restore.mjs командасын басынан аяғына дейін тексереді (уақытша базада)
+import http from 'node:http';
+import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { make, env, files, ok, done } from './env.mjs';
+env.cronSecret = readFileSync(new URL('../.env', import.meta.url), 'utf8').match(/^NL_CRON_SECRET=(.+)$/m)[1].trim();
+const H = { 'x-cron-secret': env.cronSecret }, a = await make(), b = await make();
+for (const x of [a, b]) await x.handle({ action: '__setup', data: { adminPassword: 'admin12345' } }, H);
+await a.handle({ action: 'login', data: { login: 'admin', password: 'admin12345' } }, {});
+await a.handle({ action: '__backup' }, H);
+const file = join(mkdtempSync(join(tmpdir(), 'nl-')), 'b.json.gz'); writeFileSync(file, [...files.values()][0]);
+const srv = http.createServer(async (q, r) => { let t = ''; for await (const c of q) t += c; r.end(JSON.stringify(await b.handle(JSON.parse(t), q.headers))); }).listen(0, '127.0.0.1');
+await new Promise(r => srv.once('listening', r));
+const run = async () => JSON.parse((await promisify(execFile)(process.execPath, ['scripts/restore.mjs', file, `http://127.0.0.1:${srv.address().port}/`])).stdout);
+const r1 = await run(); ok(r1.ok && r1.data.Log === 1 && r1.data.Users === 1, 'restore command ' + JSON.stringify(r1));
+ok((await run()).error === 'restore_not_empty', 'second run is refused');
+done();

@@ -1,0 +1,10 @@
+{
+  "name": "night-library",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-core.mjs",
+    "test": "node scripts/build-core.mjs && node tests/api.test.mjs && node tests/scale.test.mjs"
+  },
+  "devDependencies": { "@electric-sql/pglite": "^0.3.0" }
+}

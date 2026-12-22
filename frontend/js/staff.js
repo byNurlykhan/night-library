@@ -380,14 +380,29 @@
     const results = h('div', { class: 'book-grid' });
     const qIn = h('input', { type: 'search', placeholder: t('catalog.searchPh') });
 
-    async function importDone(p) {
-      try { const r = await p; NL.toast(t('catalog.imported', { n: r.imported }), 'ok'); NL.refresh(); } catch (e) { NL.toastErr(e); }
+    /* Үлкен қор бөлшектеп жіберіледі. Соңғы қадамға дейін қазіргі қор өзгермейді. */
+    async function runImport(btn, source, getText) {
+      const label = btn.textContent;
+      btn.disabled = true;
+      try {
+        btn.textContent = t('catalog.reading');
+        const rows = NL.parseCSV(await getText()), head = rows.shift(), total = rows.length, step = 1000;
+        if (!total) throw new NL.ApiError('import_empty');
+        const { importId, base } = await API.call('catalogImportStart', { mode });
+        for (let i = 0; i < total; i += step) {
+          btn.textContent = t('catalog.progress', { p: Math.floor(i / total * 100) });
+          await API.call('catalogImportChunk', { importId, offset: base + i, table: [head].concat(rows.slice(i, i + step)), aliases });
+        }
+        btn.textContent = t('catalog.finishing');
+        const r = await API.call('catalogImportFinish', { importId, mode, source });
+        NL.toast(t('catalog.imported', { n: r.imported }), 'ok');
+        NL.refresh();
+      } catch (e) { NL.toastErr(e); btn.disabled = false; btn.textContent = label; }
     }
     return page(t('catalog.title'), '/staff/catalog', h('div', { class: 'page wide stack' },
-      h('div', { class: 'count-grid three' },
+      h('div', { class: 'count-grid' },
         h('div', { class: 'card count-card tone-blue' }, h('span', { class: 'count-ic' }, icon('library', 20)), h('b', { class: 'count-n' }, String(st.count)), h('span', { class: 'count-l' }, t('catalog.count'))),
-        h('div', { class: 'card count-card tone-lav' }, h('span', { class: 'count-ic' }, icon('lock', 20)), h('b', { class: 'count-n' }, String(st.reserved)), h('span', { class: 'count-l' }, t('catalog.reservedCount'))),
-        h('div', { class: 'card count-card tone-green' }, h('span', { class: 'count-ic' }, icon('globe', 20)), h('b', { class: 'count-n small-n' }, t('catalog.src.' + st.mode)), h('span', { class: 'count-l' }, t('catalog.source')))),
+        h('div', { class: 'card count-card tone-lav' }, h('span', { class: 'count-ic' }, icon('lock', 20)), h('b', { class: 'count-n' }, String(st.reserved)), h('span', { class: 'count-l' }, t('catalog.reservedCount')))),
       h('div', { class: 'two-col' },
         h('div', { class: 'stack' },
           h('div', { class: 'card pad stack' },
@@ -408,21 +423,20 @@
             h('h3', { class: 'card-title' }, icon('upload', 20), t('catalog.csvTitle')),
             h('p', { class: 'muted small' }, t('catalog.columns')),
             modeSeg, file,
-            h('button', { class: 'btn primary', onclick: async () => {
+            h('button', { class: 'btn primary', onclick: e => {
               const f = file.files[0];
               if (!f) { NL.toast(t('catalog.chooseFile'), 'error'); return; }
-              const table = NL.parseCSV(await f.text());
-              importDone(API.call('catalogImport', { table, aliases, mode }));
+              runImport(e.currentTarget, 'csv', () => f.text());
             } }, t('catalog.upload'))),
           h('div', { class: 'card pad stack' },
             h('h3', { class: 'card-title' }, icon('grid', 20), t('catalog.sheetTitle')),
             h('p', { class: 'muted small' }, t('catalog.sheetHint')),
             url,
-            h('button', { class: 'btn soft', onclick: () => {
+            h('button', { class: 'btn soft', onclick: e => {
               if (!url.value.trim()) { url.focus(); return; }
-              importDone(API.call('catalogImportSheet', { url: url.value.trim(), aliases, mode }));
+              runImport(e.currentTarget, 'sheets', async () => (await API.call('catalogSheet', { url: url.value.trim() })).csv);
             } }, t('catalog.sheetBtn'))),
-          h('div', { class: 'card soft-card pad' }, h('p', { class: 'small' }, t('catalog.apiNote')))))));
+          h('div', { class: 'card soft-card pad' }, h('p', { class: 'small' }, t('catalog.safeNote')))))));
   });
 
   /* ---------- Журнал ---------- */
@@ -526,6 +540,7 @@
   NL.route('/staff/settings', async () => {
     const g = guard(true); if (g) return g;
     let s = await API.call('getSettings');
+    const backupBox = backupCard(await API.call('backupList').catch(() => null));
     const v = s.values;
     const inp = (k, type, attrs) => h('input', Object.assign({ class: 'input', type: type || 'text', value: v[k] || '', name: k }, attrs || {}));
     const F = {
@@ -535,10 +550,7 @@
       maxItems: inp('maxItems', 'number', { min: 1, max: 30 }), bookingDaysAhead: inp('bookingDaysAhead', 'number', { min: 0, max: 60 }),
       warnBeforeCloseMin: inp('warnBeforeCloseMin', 'number', { min: 1, max: 240 }), sessionHours: inp('sessionHours', 'number', { min: 1, max: 72 }),
       orderPrefix: inp('orderPrefix', 'text', { maxLength: 6 }),
-      holidays: h('textarea', { class: 'input', rows: 3, value: String(v.holidays || '').split(',').filter(Boolean).join('\n'), placeholder: '2027-01-01\n2027-03-22' }),
-      catalogMode: h('select', { class: 'input' }, ['local', 'api'].map(m => h('option', { value: m, selected: v.catalogMode === m }, t('catalog.src.' + m)))),
-      catalogApiUrl: inp('catalogApiUrl', 'url', { placeholder: 'https://…/search?q={q}' }),
-      catalogApiKey: inp('catalogApiKey', 'password', { autocomplete: 'off' })
+      holidays: h('textarea', { class: 'input', rows: 3, value: String(v.holidays || '').split(',').filter(Boolean).join('\n'), placeholder: '2027-01-01\n2027-03-22' })
     };
     const wk = String(v.weekendDays || '').split(',').filter(Boolean);
     const days = [1, 2, 3, 4, 5, 6, 0];
@@ -572,10 +584,39 @@
           h('div', { class: 'row gap' }, holidayPick, h('button', { type: 'button', class: 'btn soft sm', onclick: () => {
             if (holidayPick.value) F.holidays.value = (F.holidays.value.trim() ? F.holidays.value.trim() + '\n' : '') + holidayPick.value;
           } }, icon('plus', 16), t('common.add')))),
-        group('set.g.system', 'sliders', fld('catalogMode'), fld('catalogApiUrl', true), fld('catalogApiKey'), fld('sessionHours'),
+        group('set.g.system', 'sliders', fld('sessionHours'),
           h('button', { type: 'button', class: 'btn ghost sm', onclick: async () => {
             try { const r = await API.call('runTick'); NL.toast(t('set.tickDone', r), 'ok'); } catch (e) { NL.toastErr(e); }
           } }, icon('rotate', 16), t('set.runTick')))),
-      h('button', { class: 'btn primary wide', type: 'submit' }, t('common.save')))));
+      h('button', { class: 'btn primary wide', type: 'submit' }, t('common.save'))),
+      backupBox));
   });
+
+  /* ---------- Сақтық көшірме ---------- */
+  function backupCard(first) {
+    const box = h('div', { class: 'card pad stack' });
+    const sizeText = b => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+    const nameTime = n => { const m = n.match(/^nl-(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)/); return m ? NL.fmtDateTime(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] - 5, +m[5])) : n; };
+    async function save(name) {
+      try { const r = await API.call('backupLink', { name }); location.assign(r.url); } catch (e) { NL.toastErr(e); }
+    }
+    function draw(d) {
+      const now = NL.Clock.now() || 0;
+      const late = d && (d.failedAt > d.lastAt || (d.lastAt && now - d.lastAt > 36 * 3600000));
+      const btn = h('button', { type: 'button', class: 'btn soft', onclick: async () => {
+        btn.disabled = true;
+        try { await API.call('backupNow'); NL.toast(t('backup.done'), 'ok'); } catch (e) { NL.toastErr(e); }
+        draw(await API.call('backupList').catch(() => d));
+      } }, icon('archive', 18), t('backup.now'));
+      box.replaceChildren(
+        h('h3', { class: 'card-title' }, icon('archive', 20), t('backup.title')),
+        h('p', { class: 'muted small' }, t('backup.hint')),
+        h('p', late ? { class: 'warn-text' } : null, !d ? t('backup.unknown') : late ? t('backup.late') : d.lastAt ? t('backup.last', { time: NL.fmtDateTime(d.lastAt) }) : t('backup.none')),
+        ...(d ? d.files.slice(0, 5).map(f => h('div', { class: 'row between' }, h('span', null, nameTime(f.name), h('span', { class: 'muted small' }, ' · ' + sizeText(f.bytes))),
+          h('button', { type: 'button', class: 'btn ghost sm', onclick: () => save(f.name) }, icon('download', 16), t('backup.download')))) : []),
+        btn);
+    }
+    draw(first);
+    return box;
+  }
 })();

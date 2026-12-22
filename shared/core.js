@@ -1,10 +1,11 @@
 /*
- * Түнгі кітапхана — ортақ бизнес-логика.
- * Бұл файл өзгеріссіз екі жерде жұмыс істейді:
- *   1) Google Apps Script ішінде (Core.gs деп көшіріледі) — нақты сервер;
- *   2) браузердегі демо режимде (config.js ішінде API_URL бос болса).
+ * Түнгі кітапхана — бизнес-логиканың түпнұсқасы.
+ * scripts/build-core.mjs оны supabase/functions/nl-api/core.js файлына жинайды.
  * Мұнда пайдаланушыға көрінетін бірде бір мәтін жоқ: тек кодтар мен кілттер.
  * Мәтіндер фронтендтегі js/dict.js сөздігінде.
+ *
+ * host.db толық кестелерді емес, handler.js осы әрекетке жүктеген жолдарды ғана көреді.
+ * Жаңа әрекет қоссаңыз, оған керек жолдарды handler.js ішіндегі plan() функциясына қосыңыз.
  */
 
 var NL_SCHEMA = {
@@ -21,7 +22,7 @@ var NL_SCHEMA = {
   Log: ['ts', 'time', 'actorType', 'actor', 'orderId', 'action', 'fromStatus', 'toStatus', 'details']
 };
 
-/* Әдепкі баптаулар. Нақты мәндер Settings парағында сақталады және әкімші панелінен өзгертіледі. */
+/* Әдепкі баптаулар. Нақты мәндер nl_settings кестесінде сақталады және әкімші панелінен өзгертіледі. */
 var NL_DEFAULTS = {
   acceptStart: '09:00',
   acceptEnd: '16:00',
@@ -38,15 +39,14 @@ var NL_DEFAULTS = {
   utcOffset: '5',
   orderPrefix: 'ТК',
   sessionHours: '12',
-  catalogMode: 'local',
-  catalogApiUrl: '',
-  catalogApiKey: '',
-  lastCloseDate: ''
+  lastCloseDate: '',
+  lastBackupAt: '',
+  lastBackupError: ''
 };
 
 var NL_EDITABLE = ['acceptStart', 'acceptEnd', 'nightStart', 'nightEnd', 'slotMinutes',
   'autoReturnDelayMin', 'maxItems', 'bookingDaysAhead', 'weekendDays', 'holidays',
-  'warnBeforeCloseMin', 'orderPrefix', 'sessionHours', 'catalogMode', 'catalogApiUrl', 'catalogApiKey'];
+  'warnBeforeCloseMin', 'orderPrefix', 'sessionHours'];
 
 var NL_STATUSES = ['new', 'processing', 'awaiting_choice', 'confirmed', 'ready', 'issued',
   'completed', 'returned_to_shelf', 'cancelled'];
@@ -62,9 +62,10 @@ var NL_TRANSITIONS = {
   cancelled: ['new', 'processing', 'awaiting_choice', 'confirmed', 'ready']
 };
 
-/* Оқырман жазып жіберетін әрекеттер мен кітапханашы әрекеттері құлыппен (lock) орындалады */
-var NL_WRITE_ACTIONS = ['createOrder', 'readerSelect', 'readerConfirm', 'readerMarkRead', 'login', 'logout',
-  'saveOffers', 'transition', 'markReturned', 'catalogImport', 'catalogImportSheet', 'staffMarkRead',
+/* Осы әрекеттер ортақ құлыппен (lock) кезекпен орындалады.
+   login мұнда жоқ: құпиясөзді тексеру баяу, ол басқалардың жұмысын тоқтатып тұрмауы керек. */
+var NL_WRITE_ACTIONS = ['createOrder', 'readerSelect', 'readerConfirm', 'readerMarkRead', 'logout',
+  'saveOffers', 'transition', 'markReturned', 'staffMarkRead',
   'addUser', 'setUserActive', 'resetPassword', 'changeOwnPassword', 'saveSettings', 'setClosedToday', 'runTick'];
 
 function NLError(code, params) {
@@ -75,7 +76,7 @@ function NLError(code, params) {
 }
 
 /**
- * host: { now(), db, sha256(str), uuid(), lock(fn), importSheet(url)?, fetchJson(url, headers)?, autoTick? }
+ * host: { now(), db, sha256(str), kdf(salt, pass, iterations), uuid(), lock(fn), logTotal?, catalogStats? }
  * db:   { read(sheet), append(sheet,obj), appendMany(sheet,arr), update(sheet,key,val,patch),
  *         updateMany(sheet,key,patchesByKey), removeWhere(sheet,key,val), replaceAll(sheet,arr) }
  */
@@ -286,18 +287,25 @@ function createCore(host) {
     if (adminOnly) need(u.role === 'admin', 'forbidden');
     return u;
   }
-  function hashPass(salt, pass) { return host.sha256(salt + '|' + pass); }
+  /* Құпиясөз PBKDF2 арқылы баяу хэштеледі: база ұрланса да, құпиясөзді теріп табу қиын.
+     Ескі SHA-256 хэштер кіру сәтінде өзі жаңартылады. */
+  var KDF_ITER = 600000;
+  function hashPass(salt, pass) { return 'pbkdf2$' + KDF_ITER + '$' + host.kdf(salt, pass, KDF_ITER); }
+  function same(a, b) {
+    if (a.length !== b.length) return false;
+    var x = 0;
+    for (var i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return x === 0;
+  }
+  function passOk(u, pass) {
+    var hash = String(u.hash || ''), p = hash.split('$');
+    if (!hash) return false;
+    if (p[0] === 'pbkdf2') return same(host.kdf(u.salt, pass, Number(p[1])), p[2]);
+    return same(host.sha256(u.salt + '|' + pass), hash);
+  }
   function userView(u) {
     return { id: u.id, login: u.login, name: u.name, role: u.role, active: String(u.active) === '1',
       createdAt: Number(u.createdAt) };
-  }
-
-  /* ---------- Ішкі база (каталог) ---------- */
-  function catalogSearch(q, limit) {
-    if (S.catalogMode === 'api' && S.catalogApiUrl && host.fetchJson && typeof NLCatalog !== 'undefined') {
-      return NLCatalog.searchApi(host, S, q, limit);
-    }
-    return NLCatalog.searchLocal(db.read('Catalog'), q, limit);
   }
 
   /* ---------- Әрекеттер (API) ---------- */
@@ -435,8 +443,15 @@ function createCore(host) {
     var login = str(d.login, 40).toLowerCase();
     var u = null;
     db.read('Users').forEach(function (r) { if (String(r.login).toLowerCase() === login) u = r; });
-    if (!u || String(u.active) !== '1' || hashPass(u.salt, String(d.password || '')) !== u.hash) {
+    var pass = String(d.password || '').slice(0, 200);
+    if (!u || String(u.active) !== '1') {
+      hashPass('-', pass); /* жауап уақыты бойынша логиннің бар-жоғын білуге болмасын */
       throw NLError('bad_login');
+    }
+    if (!passOk(u, pass)) throw NLError('bad_login');
+    if (String(u.hash).indexOf('pbkdf2$') !== 0) {
+      var salt = host.uuid();
+      db.update('Users', 'id', u.id, { salt: salt, hash: hashPass(salt, pass) });
     }
     var token = host.uuid() + host.uuid().slice(0, 8);
     db.append('Sessions', { token: token, userId: u.id, expiresAt: now() + (Number(S.sessionHours) || 12) * 3600000 });
@@ -582,43 +597,12 @@ function createCore(host) {
 
   H.catalogSearch = function (d, ctx) {
     staffAuth(ctx.token);
-    return { items: catalogSearch(str(d.q, 200), Math.min(Number(d.limit) || 20, 50)), mode: S.catalogMode };
+    /* Кандидаттарды Postgres таңдайды, мұнда олар дәлдігіне қарай реттеледі */
+    return { items: NLCatalog.searchLocal(db.read('Catalog'), str(d.q, 200), Math.min(Number(d.limit) || 20, 50)) };
   };
   H.catalogStats = function (d, ctx) {
     staffAuth(ctx.token);
-    var rows = db.read('Catalog');
-    return { count: rows.length, reserved: rows.filter(function (r) { return r.reservedBy; }).length,
-      mode: S.catalogMode, sample: rows.slice(0, 6) };
-  };
-  function importTable(table, aliases, mode, u, source) {
-    need(table && table.length > 1, 'import_empty');
-    var rows = NLCatalog.mapTable(table, aliases || {});
-    need(rows.length > 0, 'import_no_columns');
-    var old = {};
-    db.read('Catalog').forEach(function (c) { old[c.id] = c; });
-    var base = mode === 'append' ? db.read('Catalog').length : 0;
-    var out = rows.map(function (r, i) {
-      var id = str(r.id, 60) || ('B' + pad(base + i + 1, 6));
-      return { id: id, title: str(r.title, 300), author: str(r.author, 200), year: str(r.year, 10),
-        isbn: str(r.isbn, 20), language: str(r.language, 40), subject: str(r.subject, 200), shelf: str(r.shelf, 80),
-        reservedBy: old[id] ? old[id].reservedBy : '' };
-    }).filter(function (r) { return r.title; });
-    need(out.length > 0, 'import_no_columns');
-    if (mode === 'append') db.appendMany('Catalog', out);
-    else db.replaceAll('Catalog', out);
-    log('staff', u.name, '', 'catalog_import', '', '', { rows: out.length, mode: mode, source: source });
-    return { imported: out.length };
-  }
-  H.catalogImport = function (d, ctx) {
-    var u = staffAuth(ctx.token);
-    return importTable(d.table, d.aliases, d.mode, u, 'csv');
-  };
-  H.catalogImportSheet = function (d, ctx) {
-    var u = staffAuth(ctx.token);
-    need(host.importSheet, 'not_supported');
-    var table;
-    try { table = host.importSheet(str(d.url, 500)); } catch (e) { throw NLError('sheet_access'); }
-    return importTable(table, d.aliases, d.mode, u, 'sheets');
+    return host.catalogStats;
   };
 
   H.staffNotifications = function (d, ctx) {
@@ -654,7 +638,7 @@ function createCore(host) {
       if (oid && digits(l.orderId).indexOf(oid) < 0) return false;
       return true;
     }).map(logView).sort(function (a, b) { return b.ts - a.ts; });
-    var total = rows.length;
+    var total = host.logTotal == null ? rows.length : host.logTotal;
     var actors = db.read('Users').map(function (u) { return u.name; });
     return { items: rows.slice(0, Math.min(Number(d.limit) || 2000, 20000)), total: total, actors: actors };
   };
@@ -669,7 +653,7 @@ function createCore(host) {
     var login = str(d.login, 32).toLowerCase(), name = str(d.name, 80);
     need(/^[a-z0-9._-]{3,32}$/.test(login), 'bad_login_format');
     need(name.length >= 2, 'bad_name');
-    need(String(d.password || '').length >= 8, 'weak_password');
+    need(String(d.password || '').length >= 8 && String(d.password).length <= 200, 'weak_password');
     need(!db.read('Users').some(function (u) { return String(u.login).toLowerCase() === login; }), 'login_taken');
     var salt = host.uuid();
     var u = { id: host.uuid().slice(0, 12), login: login, name: name, role: d.role === 'admin' ? 'admin' : 'librarian',
@@ -692,7 +676,7 @@ function createCore(host) {
     var a = staffAuth(ctx.token, true);
     var u = byId('Users', d.id);
     need(u, 'not_found');
-    need(String(d.password || '').length >= 8, 'weak_password');
+    need(String(d.password || '').length >= 8 && String(d.password).length <= 200, 'weak_password');
     var salt = host.uuid();
     db.update('Users', 'id', u.id, { salt: salt, hash: hashPass(salt, String(d.password)) });
     log('staff', a.name, '', 'user_password_reset', '', '', { login: u.login });
@@ -700,8 +684,8 @@ function createCore(host) {
   };
   H.changeOwnPassword = function (d, ctx) {
     var u = staffAuth(ctx.token);
-    need(hashPass(u.salt, String(d.oldPassword || '')) === u.hash, 'bad_login');
-    need(String(d.newPassword || '').length >= 8, 'weak_password');
+    need(passOk(u, String(d.oldPassword || '').slice(0, 200)), 'bad_login');
+    need(String(d.newPassword || '').length >= 8 && String(d.newPassword).length <= 200, 'weak_password');
     var salt = host.uuid();
     db.update('Users', 'id', u.id, { salt: salt, hash: hashPass(salt, String(d.newPassword)) });
     log('staff', u.name, '', 'password_change', '', '', '');
@@ -735,10 +719,9 @@ function createCore(host) {
       clean.weekendDays = list(clean.weekendDays).join(',');
       list(clean.weekendDays).forEach(function (x) { need(/^[0-6]$/.test(x), 'bad_setting', { key: 'weekendDays' }); });
     }
-    if (clean.catalogMode != null) need(['local', 'api'].indexOf(clean.catalogMode) >= 0, 'bad_setting', { key: 'catalogMode' });
     var changed = {};
     Object.keys(clean).forEach(function (k) {
-      if (String(S[k]) !== clean[k]) { changed[k] = k === 'catalogApiKey' ? '***' : clean[k]; setSetting(k, clean[k]); }
+      if (String(S[k]) !== clean[k]) { changed[k] = clean[k]; setSetting(k, clean[k]); }
     });
     log('staff', a.name, '', 'settings_change', '', '', changed);
     return H.getSettings(d, ctx);
@@ -751,7 +734,7 @@ function createCore(host) {
     return H.getSettings(d, ctx);
   };
 
-  /* ---------- Автоматты әрекеттер (Apps Script уақыт триггері шақырады) ---------- */
+  /* ---------- Автоматты әрекеттер (pg_cron 5 минут сайын шақырады) ---------- */
   function tick() {
     var t = now(), L = loc(t), done = { cancelled: 0, deferred: 0, returned: 0 };
     var orders = db.read('Orders');
@@ -808,10 +791,9 @@ function createCore(host) {
       if (!fn) throw NLError('unknown_action');
       var run = function () {
         loadSettings();
-        if (host.autoTick) tick();
         return fn(req.data || {}, { token: req.token || '' });
       };
-      var data = NL_WRITE_ACTIONS.indexOf(action) >= 0 || host.autoTick ? host.lock(run) : run();
+      var data = NL_WRITE_ACTIONS.indexOf(action) >= 0 ? host.lock(run) : run();
       return { ok: true, data: data };
     } catch (e) {
       if (e && e.code) return { ok: false, error: e.code, params: e.params || {} };
@@ -823,6 +805,10 @@ function createCore(host) {
     handle: handle,
     tick: function () { return host.lock(function () { loadSettings(); return tick(); }); },
     ensureAdmin: function (l, p, n) { loadSettings(); return ensureAdmin(l, p, n); },
-    loadSettings: loadSettings
+    loadSettings: loadSettings,
+    /* handler.js ішіндегі SQL-мен орындалатын әрекеттерге (қор, көшірме) керек бөліктер */
+    staff: function (token, adminOnly) { loadSettings(); return staffAuth(token, adminOnly); },
+    log: log,
+    setSetting: setSetting
   };
 }

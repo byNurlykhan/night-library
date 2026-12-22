@@ -498,3 +498,5 @@ select.input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://ww
   .brand-text b { font-size: 15px; }
   .brand-text small { display: none; }
 }
+
+.warn-text { color: var(--red, #F04438); font-weight: 500; }
