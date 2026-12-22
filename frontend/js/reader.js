@@ -140,7 +140,7 @@
       h('span', { class: 'ib-text' }, active.length ? NL.plural('home.activeOrders', active.length) : t('home.haveNumber')),
       h('span', { class: 'ib-arrow' }, icon('arrowRight', 20)));
 
-    const chips = h('div', { class: 'chips' },
+    const chips = h('div', { class: 'quick' },
       chip('#/new', 'plus', 'chip.new', 'blue'),
       chip('#/orders', 'list', 'chip.orders', 'lav'),
       chip('#/find', 'hash', 'chip.find', 'green'),

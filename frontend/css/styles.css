@@ -98,7 +98,7 @@ button { font: inherit; color: inherit; }
 .ic { display: inline-flex; flex: none; }
 
 /* ---------- Негізгі аймақ ---------- */
-main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 24px; }
+main { max-width: 1180px; margin: 0 auto; padding: 12px 20px 24px; }
 .page { max-width: 640px; margin: 0 auto; }
 .page.wide { max-width: 1180px; }
 .page.narrow { max-width: 420px; padding-top: 24px; }
@@ -171,13 +171,18 @@ p { margin: 0; }
 .ib-arrow { color: var(--accent); padding-right: 8px; display: flex; }
 
 /* Чиптер */
-.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -2px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin-left: -2px; margin-right: -2px; scrollbar-width: none; scroll-snap-type: x proximity; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: var(--r-pill); white-space: nowrap;
   font-size: 13px; font-weight: 550; border: 0; cursor: pointer; scroll-snap-align: start; flex: none;
   transition: transform var(--t) var(--ease), background var(--t) var(--ease); }
 .chip:active { transform: scale(.96); }
 .chip .ic { width: 16px; height: 16px; }
+/* Басты беттегі төрт батырма: 2×2 тор */
+.quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quick .chip { min-width: 0; min-height: 56px; padding: 10px 12px 10px 10px; gap: 10px; border-radius: 20px; white-space: normal; line-height: 1.25; }
+.quick .chip-ic { width: 34px; height: 34px; flex: none; }
+@media (max-width: 480px) { .quick .chip { flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 14px; } }
 button.chip { padding: 8px 14px; }
 button.chip .ic { margin-left: -2px; }
 .chip-ic { width: 28px; height: 28px; border-radius: 50%; background: var(--card); display: inline-flex; align-items: center; justify-content: center; }
@@ -187,6 +192,7 @@ button.chip .ic { margin-left: -2px; }
 .chip.tone-green { background: var(--soft-green); color: var(--green-ink); }
 .chip.tone-sky { background: #E0F2FE; color: #0284C7; }
 :root[data-theme="dark"] .chip.tone-sky { background: #16324A; color: #7CC4F5; }
+@media (prefers-color-scheme: dark) { :root[data-theme="auto"] .chip.tone-sky { background: #16324A; color: #7CC4F5; } }
 .chip.tone-plain { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
 
 /* Мәртебе белгісі: әр мәртебенің өз түсі */
@@ -420,6 +426,7 @@ select.input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://ww
 .count-card.tone-green .count-ic { background: var(--soft-green); color: var(--green-ink); }
 .count-card.tone-sky .count-ic { background: #E0F2FE; color: #0284C7; }
 :root[data-theme="dark"] .count-card.tone-sky .count-ic { background: #16324A; color: #7CC4F5; }
+@media (prefers-color-scheme: dark) { :root[data-theme="auto"] .count-card.tone-sky .count-ic { background: #16324A; color: #7CC4F5; } }
 .count-n { font-size: 28px; font-weight: 650; letter-spacing: -.02em; line-height: 1.1; }
 .count-n.small-n { font-size: 17px; padding: 6px 0 3px; }
 .count-l { font-size: 13px; color: var(--muted); }
@@ -491,6 +498,7 @@ select.input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://ww
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
+@media (max-width: 350px) { .brand-text { display: none; } }
 @media (max-width: 400px) {
   .topbar { padding-left: 14px; padding-right: 14px; gap: 8px; }
   main { padding-left: 14px; padding-right: 14px; }
