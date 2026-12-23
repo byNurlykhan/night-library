@@ -1,18 +1,22 @@
-"""Логотиптен барлық белгішелерді жасайды: python scripts/make-icons.py (Pillow керек).
+"""Логотиптен барлық белгішелерді жасайды: python scripts/make-icons.py (Pillow мен numpy керек).
 Бастапқы сурет: design/logo-source.png. Белгіше ауысса, sw.js ішіндегі VERSION мәнін де өзгертіңіз."""
 from pathlib import Path
 import re
-from PIL import Image, ImageFilter
+import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT / 'frontend' / 'icons'
+V = '?v=2'   # логотип ауысқанда санын өсіріңіз: телефон мен мессенджер ескі суретті ұстап қалмайды
 NAVY, CREAM = (13, 21, 54), (248, 234, 207)
 src = Image.open(ROOT / 'design' / 'logo-source.png').convert('RGB')
 
 # Қызыл арна фонда ~13, кілегей мен алтын түсте ~246: сол бойынша фон таза бөлінеді
 alpha = src.getchannel('R').point(lambda r: max(0, min(255, round((r - 30) * 255 / 195))))
-inner = alpha.point(lambda a: 255 if a >= 250 else 0).filter(ImageFilter.MinFilter(5))
-art = Image.composite(src, Image.new('RGB', src.size, CREAM), inner)   # жиегінде көк реңк қалмайды
+# Жиектегі көк реңкті шегереміз: сызық алтын болса алтын, қағаз болса кілегей күйінде қалады
+px, a = np.asarray(src, dtype=float), np.asarray(alpha, dtype=float)[..., None] / 255
+rgb = np.where(a > .05, (px - (1 - a) * np.array(NAVY)) / np.maximum(a, .05), np.array(CREAM))
+art = Image.fromarray(rgb.clip(0, 255).round().astype('uint8'), 'RGB')
 art.putalpha(alpha)
 box = alpha.point(lambda a: 255 if a > 128 else 0).getbbox()
 art = art.crop(box)
@@ -49,9 +53,12 @@ links = []
 for w, h, d in DEVICES:
     name = f'{w * d}x{h * d}.png'
     save(tile(w * d, h * d, 170 * d), ICONS / 'splash' / name, 64)
-    links.append(f'  <link rel="apple-touch-startup-image" href="icons/splash/{name}" media="(device-width: {w}px) and (device-height: {h}px) and (-webkit-device-pixel-ratio: {d}) and (orientation: portrait)">')
+    links.append(f'  <link rel="apple-touch-startup-image" href="icons/splash/{name}{V}" media="(device-width: {w}px) and (device-height: {h}px) and (-webkit-device-pixel-ratio: {d}) and (orientation: portrait)">')
 page = ROOT / 'frontend' / 'index.html'
 html = page.read_text(encoding='utf-8')
 html = re.sub(r'(<!-- splash:start -->).*?(\s*<!-- splash:end -->)', lambda m: m[1] + '\n' + '\n'.join(links) + '\n  <!-- splash:end -->', html, flags=re.S)
+html = re.sub(r'(icons/(?:logo-(?:32|48|180)|share)\.png)(?:\?v=\d+)?', lambda m: m[1] + V, html)
 page.write_text(html, encoding='utf-8', newline='\n')
+man = ROOT / 'frontend' / 'manifest.json'
+man.write_text(re.sub(r'(icons/logo-[\w-]+\.png)(?:\?v=\d+)?', lambda m: m[1] + V, man.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
 print('logo', art.size, 'ok')
