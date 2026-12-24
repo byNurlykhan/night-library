@@ -5,7 +5,8 @@
  */
 window.NL_DICT = {
   kk: {
-    'app.name': 'Түнгі кітапхана',
+    'app.name': 'Tañdapp',
+    'app.tag': 'Түнгі оқу залы',
     'app.org': 'ҚР Ұлттық кітапханасы',
     'lang.kk': 'ҚАЗ', 'lang.ru': 'РУС', 'lang.en': 'ENG',
     'lang.full.kk': 'Қазақша', 'lang.full.ru': 'Русский', 'lang.full.en': 'English',
@@ -103,7 +104,7 @@ window.NL_DICT = {
     'offer.kind.found': 'Табылды', 'offer.kind.alternative': 'Балама', 'offer.kind.notfound': 'Табылмады',
 
     'confirm.title': 'Тапсырысты растау',
-    'confirm.lead': 'Түнгі кітапхана {start} мен {end} аралығында ашық. Қай уақытта келетініңізді таңдаңыз.',
+    'confirm.lead': 'Түнгі оқу залы {start} мен {end} аралығында ашық. Қай уақытта келетініңізді таңдаңыз.',
     'confirm.chosen_many': 'Таңдалған әдебиет: {n}', 'confirm.change': 'Таңдауды өзгерту',
     'confirm.noSlots': 'Бұл күнге бос уақыт жоқ', 'confirm.submit': 'Тапсырыс беру', 'confirm.done': 'Тапсырыс расталды',
 
@@ -133,7 +134,7 @@ window.NL_DICT = {
     'theme.auto': 'Жүйе', 'theme.light': 'Жарық', 'theme.dark': 'Күңгірт',
 
     'pwa.title': 'Орнату',
-    'pwa.text': 'Түнгі кітапхананы телефонға орнатып алсаңыз, тапсырысыңыз бен хабарламаларды бірден ашасыз.',
+    'pwa.text': 'Tañdapp қосымшасын телефонға орнатып алсаңыз, тапсырысыңыз бен хабарламаларды бірден ашасыз.',
     'pwa.install': 'Орнату', 'pwa.later': 'Кейін',
     'pwa.iosTitle': 'Басты экранға қосу',
     'pwa.iosStep1': 'Төмендегі Бөлісу белгішесін басыңыз',
@@ -215,7 +216,7 @@ window.NL_DICT = {
 
     'set.closedToday': 'Бүгін тапсырыс қабылданбайды', 'set.closedTodayHint': 'Тек бүгінге қатысты. Ертең қабылдау өзі ашылады.',
     'set.closedTodayOn': 'Бүгінгі қабылдау жабылды', 'set.closedTodayOff': 'Бүгінгі қабылдау қайта ашылды',
-    'set.g.accept': 'Тапсырыс қабылдау', 'set.g.night': 'Түнгі кітапхана', 'set.g.days': 'Демалыс және мереке күндері', 'set.g.system': 'Жүйе',
+    'set.g.accept': 'Тапсырыс қабылдау', 'set.g.night': 'Түнгі оқу залы', 'set.g.days': 'Демалыс және мереке күндері', 'set.g.system': 'Жүйе',
     'set.acceptStart': 'Басталуы', 'set.acceptEnd': 'Аяқталуы',
     'set.warnBeforeCloseMin': 'Жабылар алдындағы ескерту, минут', 'set.warnBeforeCloseMinHint': 'Басты бетте ескерту осынша минут бұрын шығады.',
     'set.maxItems': 'Бір тапсырыстағы ең көп әдебиет',
@@ -392,7 +393,7 @@ window.NL_DICT = {
     'err.bad_status': 'Тапсырыстың мәртебесі өзгеріп кеткен. Бетті жаңартыңыз.',
     'err.bad_name': 'Аты-жөніңізді толық жазыңыз.',
     'err.bad_date': 'Келетін күнді тізімнен таңдаңыз.',
-    'err.bad_time': 'Келетін уақытты түнгі кітапхананың жұмыс сағатынан таңдаңыз.',
+    'err.bad_time': 'Келетін уақытты түнгі оқу залының жұмыс сағатынан таңдаңыз.',
     'err.nothing_selected': 'Кемінде бір әдебиетті белгілеңіз.',
     'err.item_reserved': 'Бұл әдебиетті басқа оқырман брондап қойған: {titles}. Басқасын таңдаңыз.',
     'err.auth_required': 'Алдымен жүйеге кіріңіз.',
@@ -409,7 +410,8 @@ window.NL_DICT = {
   },
 
   ru: {
-    'app.name': 'Ночная библиотека',
+    'app.name': 'Tañdapp',
+    'app.tag': 'Ночной читальный зал',
     'app.org': 'Национальная библиотека РК',
     'lang.kk': 'ҚАЗ', 'lang.ru': 'РУС', 'lang.en': 'ENG',
     'lang.full.kk': 'Қазақша', 'lang.full.ru': 'Русский', 'lang.full.en': 'English',
@@ -509,7 +511,7 @@ window.NL_DICT = {
     'offer.kind.found': 'Найдено', 'offer.kind.alternative': 'Альтернатива', 'offer.kind.notfound': 'Не найдено',
 
     'confirm.title': 'Подтверждение заказа',
-    'confirm.lead': 'Ночная библиотека работает с {start} до {end}. Выберите время визита.',
+    'confirm.lead': 'Ночной читальный зал работает с {start} до {end}. Выберите время визита.',
     'confirm.chosen_one': 'Выбрано {n} издание', 'confirm.chosen_few': 'Выбрано {n} издания', 'confirm.chosen_many': 'Выбрано {n} изданий',
     'confirm.change': 'Изменить выбор',
     'confirm.noSlots': 'На этот день свободного времени нет', 'confirm.submit': 'Оформить заказ', 'confirm.done': 'Заказ подтверждён',
@@ -540,7 +542,7 @@ window.NL_DICT = {
     'theme.auto': 'Системная', 'theme.light': 'Светлая', 'theme.dark': 'Тёмная',
 
     'pwa.title': 'Установка',
-    'pwa.text': 'Установите Ночную библиотеку на телефон, чтобы сразу открывать заказы и уведомления.',
+    'pwa.text': 'Установите Tañdapp на телефон, чтобы сразу открывать заказы и уведомления.',
     'pwa.install': 'Установить', 'pwa.later': 'Позже',
     'pwa.iosTitle': 'Добавить на главный экран',
     'pwa.iosStep1': 'Нажмите значок «Поделиться» внизу',
@@ -622,7 +624,7 @@ window.NL_DICT = {
 
     'set.closedToday': 'Сегодня заказы не принимаются', 'set.closedTodayHint': 'Действует только сегодня. Завтра приём откроется сам.',
     'set.closedTodayOn': 'Приём на сегодня закрыт', 'set.closedTodayOff': 'Приём на сегодня снова открыт',
-    'set.g.accept': 'Приём заказов', 'set.g.night': 'Ночная библиотека', 'set.g.days': 'Выходные и праздники', 'set.g.system': 'Система',
+    'set.g.accept': 'Приём заказов', 'set.g.night': 'Ночной читальный зал', 'set.g.days': 'Выходные и праздники', 'set.g.system': 'Система',
     'set.acceptStart': 'Начало', 'set.acceptEnd': 'Окончание',
     'set.warnBeforeCloseMin': 'Предупреждение до закрытия, мин', 'set.warnBeforeCloseMinHint': 'За столько минут на главной появится предупреждение.',
     'set.maxItems': 'Максимум изданий в заказе',
@@ -801,7 +803,7 @@ window.NL_DICT = {
     'err.bad_status': 'Статус заказа уже изменился. Обновите страницу.',
     'err.bad_name': 'Укажите фамилию и имя полностью.',
     'err.bad_date': 'Выберите дату визита из списка.',
-    'err.bad_time': 'Выберите время в часы работы ночной библиотеки.',
+    'err.bad_time': 'Выберите время в часы работы ночного читального зала.',
     'err.nothing_selected': 'Отметьте хотя бы одно издание.',
     'err.item_reserved': 'Это издание уже забронировал другой читатель: {titles}. Выберите другое.',
     'err.auth_required': 'Сначала войдите в систему.',
@@ -818,7 +820,8 @@ window.NL_DICT = {
   },
 
   en: {
-    'app.name': 'Night Library',
+    'app.name': 'Tañdapp',
+    'app.tag': 'Night reading room',
     'app.org': 'National Library of Kazakhstan',
     'lang.kk': 'ҚАЗ', 'lang.ru': 'РУС', 'lang.en': 'ENG',
     'lang.full.kk': 'Қазақша', 'lang.full.ru': 'Русский', 'lang.full.en': 'English',
@@ -917,7 +920,7 @@ window.NL_DICT = {
     'offer.kind.found': 'Found', 'offer.kind.alternative': 'Alternative', 'offer.kind.notfound': 'Not found',
 
     'confirm.title': 'Confirm order',
-    'confirm.lead': 'The Night Library is open from {start} to {end}. Choose when you will come.',
+    'confirm.lead': 'The night reading room is open from {start} to {end}. Choose when you will come.',
     'confirm.chosen_one': '{n} item selected', 'confirm.chosen_many': '{n} items selected', 'confirm.change': 'Change selection',
     'confirm.noSlots': 'No free time on this day', 'confirm.submit': 'Place order', 'confirm.done': 'Order confirmed',
 
@@ -947,7 +950,7 @@ window.NL_DICT = {
     'theme.auto': 'System', 'theme.light': 'Light', 'theme.dark': 'Dark',
 
     'pwa.title': 'Install',
-    'pwa.text': 'Install the Night Library on your phone to open your orders and notifications straight away.',
+    'pwa.text': 'Install Tañdapp on your phone to open your orders and notifications straight away.',
     'pwa.install': 'Install', 'pwa.later': 'Later',
     'pwa.iosTitle': 'Add to Home Screen',
     'pwa.iosStep1': 'Tap the Share icon below',
@@ -1029,7 +1032,7 @@ window.NL_DICT = {
 
     'set.closedToday': 'No orders accepted today', 'set.closedTodayHint': 'Applies to today only. Intake reopens tomorrow automatically.',
     'set.closedTodayOn': 'Intake closed for today', 'set.closedTodayOff': 'Intake reopened for today',
-    'set.g.accept': 'Order intake', 'set.g.night': 'Night library', 'set.g.days': 'Days off and holidays', 'set.g.system': 'System',
+    'set.g.accept': 'Order intake', 'set.g.night': 'Night reading room', 'set.g.days': 'Days off and holidays', 'set.g.system': 'System',
     'set.acceptStart': 'Opens', 'set.acceptEnd': 'Closes',
     'set.warnBeforeCloseMin': 'Closing warning, min', 'set.warnBeforeCloseMinHint': 'The home page shows a warning this many minutes before closing.',
     'set.maxItems': 'Max items per order',
@@ -1207,7 +1210,7 @@ window.NL_DICT = {
     'err.bad_status': 'The order status has changed. Please refresh the page.',
     'err.bad_name': 'Please enter your full name.',
     'err.bad_date': 'Choose a visit date from the list.',
-    'err.bad_time': 'Choose a time within the Night Library opening hours.',
+    'err.bad_time': 'Choose a time within the night reading room opening hours.',
     'err.nothing_selected': 'Select at least one item.',
     'err.item_reserved': 'Another reader has already reserved: {titles}. Please choose something else.',
     'err.auth_required': 'Please sign in first.',

@@ -658,7 +658,7 @@
       h('div', null, h('button', { type: 'button', class: 'btn soft', onclick: async () => {
         try {
           const code = await NL.qr(NL.siteUrl());
-          NL.print(h('div', { class: 'poster' }, h('h1', null, t('app.name')), h('p', null, t('app.org')), code, h('h2', null, t('qr.posterText')), h('p', null, NL.siteUrl().replace(/^https?:\/\//, ''))));
+          NL.print(h('div', { class: 'poster' }, h('h1', null, t('app.name')), h('p', null, t('app.org') + ' · ' + t('app.tag')), code, h('h2', null, t('qr.posterText')), h('p', null, NL.siteUrl().replace(/^https?:\/\//, ''))));
         } catch (e) { NL.toastErr(e); }
       } }, icon('printer', 18), t('qr.print'))));
   }

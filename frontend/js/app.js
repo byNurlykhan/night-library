@@ -104,7 +104,7 @@
       top.replaceChildren(
         h('a', { class: 'brand', href: page.kind === 'staff' ? '#/staff' : '#/' },
           h('img', { class: 'brand-mark', src: 'icons/logo-192.png', alt: '', width: 36, height: 36 }),
-          h('span', { class: 'brand-text' }, h('b', null, t('app.name')), h('small', null, page.kind === 'staff' ? t('staff.panel') : t('app.org')))),
+          h('span', { class: 'brand-text' }, h('b', null, t('app.name')), h('small', null, page.kind === 'staff' ? t('staff.panel') : t('app.tag')))),
         h('div', { class: 'top-right' }, langSwitch(), page.kind === 'staff' && !NL.isStaff() ? null : bell()));
     } else {
       const back = h('button', { class: 'circle-btn', 'aria-label': t('common.back'), onclick: () => {
